@@ -1,10 +1,10 @@
 # Wine Patches Reference
 
-This repository maintains 52 targeted patches against Wine (tested against Wine 11.20) to run McNeel Rhinoceros 8 and Rhino 9 WIP smoothly on Linux.
+This repository maintains 54 targeted patches against Wine (tested against Wine 11.20) to run McNeel Rhinoceros 8 and Rhino 9 WIP smoothly on Linux.
 
 Stock Wine encounters several critical blockers when running Rhino: multi-threaded OpenMP crashes, blank Cloud Zoo login windows (due to incomplete DirectComposition visual tree hosting), black borders around toolbars and menus, startup template screen dismissal, viewport rendering glitches upon maximizing, and multi-monitor coordinate bugs.
 
-Below is the technical breakdown of all 52 patches.
+Below is the technical breakdown of all 54 patches.
 
 ---
 
@@ -381,3 +381,16 @@ Below is the technical breakdown of all 52 patches.
 - **Subsystem**: `dlls/winex11.drv/display.c`
 - **Problem**: Rhino on Linux's Interface size sets Wine's `LogPixels`, which each process reads when it starts as its system DPI. The X11 driver also gave each monitor a DPI: the system DPI of the process that updated the display cache, which then stayed for the whole session (the cache is in the volatile registry). Rhino's per-monitor aware windows use the monitor's DPI. So after a change, Rhino came up at the old size when the session was started by a process that read the old value (the launcher's own `reg add`: a race), or, with another Rhino of the prefix open, with menus, toolbars and panels at different sizes and parts of the window black ([issue #4](https://github.com/Jabern/rhino-linux/issues/4)).
 - **Solution**: the X11 driver reports its monitors without a DPI (0), which win32u already reads as "the process's system DPI". Each process now sees one DPI, the one it started with, as on Windows after a scale change. Checked in Rhino 8: a start at 100 % right after 200 %, and a second Rhino at 200 % next to one at 100 %, are now laid out at their own size; without the patch the first came up at the previous 150 % and the second mixed sizes.
+
+### Patch 53: Material Previews in the Libraries Panel
+- **File**: [`53-shell32-iextractimage.patch`](../patches/53-shell32-iextractimage.patch)
+- **Subsystem**: `include/shobjidl.idl`, `dlls/shell32/shfldr_fs.c`, `dlls/combase/usrmarshal.c`
+- **Author**: embedk ([PR #7](https://github.com/Jabern/rhino-linux/pull/7))
+- **Problem**: Rhino's Libraries panel showed generic file icons instead of material previews. Rhino gets them from its own shell thumbnail handler through `IShellFolder::GetUIObjectOf(IID_IExtractImage)`, from worker threads while the handler is apartment-threaded, so COM must marshal `IExtractImage`: Wine had no definition of it, so no proxy. And Wine only looked for a handler under the extension (`HKCR\.rmtl\ShellEx\{IID}`), while Rhino registers it under the ProgID, as Windows also allows. On 64-bit, `HBITMAP_UserMarshal` writes an in-process handle as 4 bytes and `HBITMAP_UserUnmarshal` read 8, taking in the HRESULT that follows (Wine reported a buffer overflow, `err:ole:validate_size`).
+- **Solution**: `IExtractImage` and `IExtractImage2` are defined in `shobjidl.idl`, so actxprxy generates their proxy and stub; shell32 also looks under the extension's ProgID; combase reads the 4 bytes it wrote. `deploy-rhino.sh` registers actxprxy again for existing prefixes, as only a new prefix's `wineboot` does. Checked in Rhino 9 (NVIDIA): the Render Content library shows rendered spheres instead of generic icons.
+
+### Patch 54: Typing With a Locale Windows Has No LCID For
+- **File**: [`54-win32u-kbd-layout-without-custom-lcid.patch`](../patches/54-win32u-kbd-layout-without-custom-lcid.patch)
+- **Subsystem**: `dlls/win32u/input.c`, `dlls/user32/input.c`
+- **Problem**: with `LANG` (or `LC_MESSAGES`, `LC_ALL`) set to a locale such as `en_DK` or `en_SE`, Rhino 9 ended as soon as one typed in its command line, and its Help panel the same way (found by embedk, [PR #8](https://github.com/Jabern/rhino-linux/pull/8)). Windows knows these locales only as custom ones, with the LCID `LOCALE_CUSTOM_UNSPECIFIED` (0x1000), and Wine built the keyboard layout from the user locale: `0x10001000`. .NET's `InputLanguage` makes a culture of the layout's language, `CultureInfo(0x1000)`, which throws. German, French, Turkish, Polish and Russian were fine.
+- **Solution**: keyboard layouts get US English when the user locale has no LCID of its own (its primary language is neutral), in win32u and in user32's copy, and activating that layout is accepted. On Windows a layout always has a language of its own, whatever the region format. Rhino's language and formats still follow the locale. Checked in Rhino 9: typing works with `en_DK` and `en_SE`, and `de_DE` and `en_US` are unchanged.

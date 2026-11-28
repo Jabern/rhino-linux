@@ -1,0 +1,89 @@
+diff --git a/dlls/user32/input.c b/dlls/user32/input.c
+index 051f4e4..7ff5ed3 100644
+--- a/dlls/user32/input.c
++++ b/dlls/user32/input.c
+@@ -32,6 +32,16 @@
+ WINE_DEFAULT_DEBUG_CHANNEL(win);
+ WINE_DECLARE_DEBUG_CHANNEL(keyboard);
+ 
++/* The language of keyboard layouts, as in win32u: US English for a user locale
++ * without an LCID of its own (LOCALE_CUSTOM_UNSPECIFIED, such as en-DK). */
++static LANGID get_locale_kbd_langid(void)
++{
++    LANGID lang = LANGIDFROMLCID( GetUserDefaultLCID() );
++
++    if (PRIMARYLANGID( lang ) == LANG_NEUTRAL) return MAKELANGID( LANG_ENGLISH, SUBLANG_DEFAULT );
++    return lang;
++}
++
+ /***********************************************************************
+  *           get_locale_kbd_layout
+  */
+@@ -50,7 +60,7 @@ static HKL get_locale_kbd_layout(void)
+      * locale id we return the US one.
+      */
+ 
+-    layout = GetUserDefaultLCID();
++    layout = get_locale_kbd_langid();
+     layout = MAKELONG( layout, layout );
+     return (HKL)layout;
+ }
+@@ -379,7 +389,7 @@ BOOL WINAPI BlockInput(BOOL fBlockIt)
+ HKL WINAPI LoadKeyboardLayoutW( const WCHAR *name, UINT flags )
+ {
+     WCHAR layout_path[MAX_PATH], value[5];
+-    LCID locale = GetUserDefaultLCID();
++    LCID locale = get_locale_kbd_langid();
+     DWORD id, value_size, tmp;
+     HKEY hkey;
+     HKL layout;
+diff --git a/dlls/win32u/input.c b/dlls/win32u/input.c
+index c24bbab..c670f9b 100644
+--- a/dlls/win32u/input.c
++++ b/dlls/win32u/input.c
+@@ -1079,6 +1079,19 @@ DWORD get_last_input_time(void)
+ /***********************************************************************
+  *           get_locale_kbd_layout
+  */
++/* The language of keyboard layouts: the user locale's, or US English for a locale
++ * without an LCID of its own, such as en-DK (LOCALE_CUSTOM_UNSPECIFIED), which is
++ * no language: on Windows a layout always has one, and .NET's InputLanguage makes
++ * a culture of it. */
++static LANGID get_locale_kbd_langid(void)
++{
++    LCID locale;
++
++    if (NtQueryDefaultLocale( TRUE, &locale ) || PRIMARYLANGID( LANGIDFROMLCID( locale ) ) == LANG_NEUTRAL)
++        return MAKELANGID( LANG_ENGLISH, SUBLANG_DEFAULT );
++    return LANGIDFROMLCID( locale );
++}
++
+ static HKL get_locale_kbd_layout(void)
+ {
+     LCID layout;
+@@ -1094,7 +1107,7 @@ static HKL get_locale_kbd_layout(void)
+      * locale id we return the US one.
+      */
+ 
+-    NtQueryDefaultLocale( TRUE, &layout );
++    layout = get_locale_kbd_langid();
+     layout = MAKELONG( layout, layout );
+     return ULongToHandle( layout );
+ }
+@@ -1441,7 +1454,6 @@ HKL WINAPI NtUserActivateKeyboardLayout( HKL layout, UINT flags )
+ {
+     struct user_thread_info *info = get_user_thread_info();
+     HKL old_layout;
+-    LCID locale;
+     HWND focus;
+ 
+     TRACE_(keyboard)( "layout %p, flags %x\n", layout, flags );
+@@ -1456,7 +1468,7 @@ HKL WINAPI NtUserActivateKeyboardLayout( HKL layout, UINT flags )
+     }
+ 
+     if (LOWORD(layout) != MAKELANGID(LANG_INVARIANT, SUBLANG_DEFAULT) &&
+-        (NtQueryDefaultLocale( TRUE, &locale ) || LOWORD(layout) != locale))
++        LOWORD(layout) != get_locale_kbd_langid())
+     {
+         RtlSetLastWin32Error( ERROR_CALL_NOT_IMPLEMENTED );
+         FIXME_(keyboard)( "Changing user locale is not supported\n" );

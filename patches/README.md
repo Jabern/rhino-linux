@@ -1,6 +1,6 @@
 # Wine Patches for Rhinoceros on Linux
 
-This directory contains 52 modular topic patches for Wine 11.20 (51 core patches for X11 / XWayland and 1 optional patch for pure Wayland) to run **McNeel Rhinoceros** on Linux with native performance, hardware-accelerated Direct3D 11 viewports, and Cloud Zoo licensing support.
+This directory contains 54 modular topic patches for Wine 11.20 (53 core patches for X11 / XWayland and 1 optional patch for pure Wayland) to run **McNeel Rhinoceros** on Linux with native performance, hardware-accelerated Direct3D 11 viewports, and Cloud Zoo licensing support.
 
 ---
 
@@ -60,6 +60,8 @@ This directory contains 52 modular topic patches for Wine 11.20 (51 core patches
 | **50** | `50-win32u-repaint-after-client-surface-resize.patch` | `win32u` | A window whose GL/Vulkan client surface changed size is invalidated once after its first present at the new size, which the host drawable may not have followed yet: maximizing a viewport (double-click on its title) no longer leaves the newly shown part black until the next redraw. By embedk. |
 | **51** | `51-riched20-line-scroll-by-row-height.patch` | `riched20` | `SB_LINEUP`/`SB_LINEDOWN` scroll a rich edit control by its rows instead of the default style's height, which fell back to 24 px while unmeasured: Rhino's command history (it scrolls to the bottom, then one line up) no longer shows its newest line cut off. By embedk. |
 | **52** | `52-x11-monitor-dpi-follows-process.patch` | `winex11.drv` | Monitors have no DPI of their own under X11, so each process uses its system DPI (`LogPixels` when it starts) for them too. They kept the system DPI of the process that set up the session's display cache: after a change of Rhino on Linux's Interface size, Rhino often came up at the old size, or with menus, toolbars and panels at different sizes and black areas, until every Wine process of the prefix had ended. |
+| **53** | `53-shell32-iextractimage.patch` | `shell32`, `combase`, `include` | Thumbnails from shell extension handlers: `IExtractImage` and `IExtractImage2` get a COM proxy, a handler registered under the file type's ProgID is found too, and an in-process `HBITMAP` is unmarshalled as the 4 bytes it was marshalled as on 64-bit. Rhino's Libraries panel shows material previews instead of generic file icons. By embedk. |
+| **54** | `54-win32u-kbd-layout-without-custom-lcid.patch` | `win32u`, `user32` | Keyboard layouts get US English when the user locale has no LCID of its own (`en_DK`, `en_SE`, ...: `LOCALE_CUSTOM_UNSPECIFIED`). .NET made a culture of the layout's language and failed: Rhino 9 ended as soon as one typed in its command line. |
 
 ---
 
