@@ -365,11 +365,11 @@ unset PYTHONUSERBASE PYTHONPATH PYTHONHOME PYTHONSTARTUP
 
 
 # DLL overrides:
-# - vcomp140=builtin: Wine builtin vcomp with 64-bit dynamic loop patch bounds threads properly.
+# - vcomp140=builtin: Wine's vcomp, with the 64-bit dynamic loops Rhino's rdk.rhp uses (patch 01).
 # - d3dcompiler_47=native,builtin: Required for complex HLSL shader compiling.
 export WINEDLLOVERRIDES="vcomp140=builtin;d3dcompiler_47=native,builtin;${WINEDLLOVERRIDES:-}"
 
-# Every version is "Rhino.exe"; its own window class (Wine patch 28) lets the
+# Every version is "Rhino.exe"; its own window class (Wine patch 11) lets the
 # taskbar show Rhino 7, 8 and 9 apart, each under its menu entry's icon.
 if [ -n "$RHINO_MAJOR" ]; then
     export WINE_WM_CLASS="rhino$RHINO_MAJOR"
@@ -413,7 +413,7 @@ fi
 # Rhino 8 asks the link-local metadata address 169.254.169.254 whether it runs
 # on an AWS EC2 machine, on its UI thread while it starts. Off a cloud machine
 # nothing answers, and Linux sends the connection to the default gateway (or a
-# VPN) until Rhino gives up after 3 s. WINE_LINKLOCAL_UNREACHABLE (patch 37)
+# VPN) until Rhino gives up after 3 s. WINE_LINKLOCAL_UNREACHABLE (patch 15)
 # fails it at once, unless the firmware names a cloud provider, whose metadata
 # service answers.
 on_cloud_machine() {

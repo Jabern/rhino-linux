@@ -15,7 +15,6 @@
 #   --wine <PATH>           Path to custom patched Wine binary
 #   --dxvk-dir <PATH>       Path to custom DXVK 64-bit DLL directory
 #   --build-wine            Build Wine from source with the patch stack
-#   --wayland               Include optional pure Wayland patch (Patch 16)
 #   --no-download           Do not download pre-built Wine (use existing or build)
 #   --wine-src <DIR>        Use existing Wine source directory to patch & build
 #   --installer <PATH>      Path to Rhino installer executable (.exe)
@@ -41,7 +40,6 @@ NC='\033[0m' # No Color
 NON_INTERACTIVE=0
 INSTALL_DEPS=0
 BUILD_WINE=0
-ENABLE_WAYLAND=0
 NO_DOWNLOAD=0
 WINE_SRC_DIR=""
 CUSTOM_WINE=""
@@ -128,7 +126,6 @@ Options:
   --wine <PATH>           Path to custom Wine binary
   --dxvk-dir <PATH>       Path to custom DXVK 64-bit DLL directory
   --build-wine            Build Wine from source with the patch stack
-  --wayland               Include optional pure Wayland patch (Patch 16)
   --no-download           Do not download pre-built Wine (use existing or build)
   --wine-src <DIR>        Use an existing Wine source directory
   --installer <PATH>      Path to Rhino installer .exe
@@ -167,7 +164,7 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         --wayland)
-            ENABLE_WAYLAND=1
+            echo "Note: --wayland is ignored; the Wayland driver patch was removed (Rhino runs on X11/Xwayland)." >&2
             shift
             ;;
         --no-download)
@@ -435,14 +432,8 @@ build_patched_wine() {
         git clone --depth 1 --branch wine-11.20 https://gitlab.winehq.org/wine/wine.git "$src_dir"
     fi
 
-    local patch_files=()
-    if [ "$ENABLE_WAYLAND" -eq 1 ]; then
-        echo "Applying full patch set (including Wayland driver Patch 16)..."
-        patch_files=("$REPO_DIR"/patches/*.patch)
-    else
-        echo "Applying standard patch set for X11 / XWayland (all except Patch 16)..."
-        patch_files=("$REPO_DIR"/patches/{0[1-9],1[0-5],1[7-9],[2-9][0-9]}-*.patch)
-    fi
+    local patch_files=("$REPO_DIR"/patches/*.patch)
+    echo "Applying the patch set..."
 
     cd "$src_dir"
     for patch_file in "${patch_files[@]}"; do
@@ -600,7 +591,7 @@ if [ -n "$RHINO_INSTALLER" ]; then
         # End the Edge Update service that WebView2's installer starts, and what it runs
         # from its folder: it never exits (deploy-rhino.sh only keeps it from starting
         # again), and it kept this setup's wineserver alive. In the Flatpak, Rhino started
-        # from the applications menu, another instance, was then refused by it (patch 32)
+        # from the applications menu, another instance, was then refused by it (patch 13)
         # until the app was closed. Only this prefix's (Wine starts each process with its
         # parent's WINEPREFIX), and not "wineserver -k": a Rhino already open in this
         # prefix keeps running, its WebView2 (Microsoft\EdgeWebView) too.

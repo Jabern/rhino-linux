@@ -1,0 +1,79 @@
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+index e00673e..346b047 100644
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -3148,11 +3148,13 @@ static BOOL get_maximized_rect( HWND hwnd, RECT *rect )
+     MONITORINFO mon_info;
+     DWORD style;
+ 
++    style = get_window_long( hwnd, GWL_STYLE );
++    if (style & WS_CHILD) return FALSE;
++
+     mon_info = monitor_info_from_window( hwnd, MONITOR_DEFAULTTOPRIMARY );
+     *rect = mon_info.rcMonitor;
+ 
+-    style = get_window_long( hwnd, GWL_STYLE );
+-    if (style & WS_MAXIMIZEBOX && (style & WS_CAPTION) == WS_CAPTION && !(style & WS_CHILD))
++    if (style & WS_MAXIMIZEBOX && (style & WS_CAPTION) == WS_CAPTION)
+         *rect = mon_info.rcWork;
+     return TRUE;
+ }
+@@ -4809,7 +4811,7 @@ MINMAXINFO get_min_max_info( HWND hwnd )
+ 
+     /* if the app didn't change the values, adapt them for the current monitor */
+ 
+-    if (get_maximized_rect( hwnd, &rc_max ))
++    if (!(style & WS_CHILD) && get_maximized_rect( hwnd, &rc_max ))
+     {
+         rc_primary = get_primary_monitor_rect( get_thread_dpi() );
+         if (minmax.ptMaxSize.x == (rc_primary.right - rc_primary.left) + 2 * xinc &&
+diff --git a/dlls/winex11.drv/display.c b/dlls/winex11.drv/display.c
+index 5bd999a..1c665c4 100644
+--- a/dlls/winex11.drv/display.c
++++ b/dlls/winex11.drv/display.c
+@@ -415,7 +415,12 @@ UINT X11DRV_UpdateDisplayDevices( const struct gdi_device_manager *device_manage
+             char buffer[32];
+             x11drv_settings_id settings_id;
+             BOOL is_primary = adapters[adapter].state_flags & DISPLAY_DEVICE_PRIMARY_DEVICE;
+-            UINT dpi = NtUserGetSystemDpiForProcess( NULL );
++            /* X11 gives a monitor no DPI of its own: 0 has each process use its system
++             * DPI. The system DPI of the process updating the display cache stayed the
++             * monitors' DPI for the whole session, while each process reads LogPixels
++             * when it starts: after a change, the windows of a per-monitor aware
++             * application mixed both until every process of the prefix had ended. */
++            UINT dpi = 0;
+ 
+             sprintf( buffer, "%04lx", adapters[adapter].id );
+             device_manager->add_source( buffer, adapters[adapter].state_flags, dpi, param );
+diff --git a/dlls/winex11.drv/xrandr.c b/dlls/winex11.drv/xrandr.c
+index b147b95..96450b6 100644
+--- a/dlls/winex11.drv/xrandr.c
++++ b/dlls/winex11.drv/xrandr.c
+@@ -633,6 +633,27 @@ static RECT get_primary_rect( XRRScreenResources *resources )
+     RECT first_rect = {0};
+     INT i;
+ 
++    /* Always anchor the primary monitor at (0, 0) so that Wine's virtual desktop
++     * origin (0, 0) is stable and matches X11 root coordinates. If compositors
++     * (or xwayland-satellite) dynamically rotate the XRandR primary output
++     * across monitors on window focus, rotating Wine's primary origin would cause
++     * existing windows and mouse input coordinates to desync by a full monitor width. */
++    for (i = 0; i < resources->ncrtc; ++i)
++    {
++        crtc_info = pXRRGetCrtcInfo( gdi_display, resources, resources->crtcs[i] );
++        if (!crtc_info)
++            continue;
++
++        if (crtc_info->mode && !crtc_info->x && !crtc_info->y)
++        {
++            SetRect( &primary_rect, 0, 0, crtc_info->width, crtc_info->height );
++            pXRRFreeCrtcInfo( crtc_info );
++            return primary_rect;
++        }
++
++        pXRRFreeCrtcInfo( crtc_info );
++    }
++
+     primary_output = pXRRGetOutputPrimary( gdi_display, root_window );
+     if (!primary_output)
+         goto fallback;

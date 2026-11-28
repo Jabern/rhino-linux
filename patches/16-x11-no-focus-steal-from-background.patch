@@ -1,8 +1,8 @@
 diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
-index 443bb38..c487542 100644
+index b52b37b..d0e1e69 100644
 --- a/dlls/winex11.drv/window.c
 +++ b/dlls/winex11.drv/window.c
-@@ -1891,7 +1891,13 @@ BOOL X11DRV_GetWindowStateUpdates( HWND hwnd, UINT *state_cmd, UINT *swp_flags,
+@@ -1839,7 +1839,13 @@ BOOL X11DRV_GetWindowStateUpdates( HWND hwnd, UINT *state_cmd, UINT *swp_flags,
          !window_has_pending_wm_state( old_foreground, NormalState ) && !window_is_reparenting( old_foreground ) &&
          !thread_data->net_active_window_serial)
      {
@@ -17,7 +17,7 @@ index 443bb38..c487542 100644
          if (*foreground == old_foreground) *foreground = 0;
      }
  
-@@ -2101,7 +2107,7 @@ void net_active_window_init( struct x11drv_thread_data *data )
+@@ -2049,7 +2055,7 @@ void net_active_window_init( struct x11drv_thread_data *data )
      data->current_state.net_active_window = window;
  }
  
@@ -26,7 +26,7 @@ index 443bb38..c487542 100644
  {
      struct x11drv_win_data *data;
      BOOL pending;
-@@ -2109,6 +2115,7 @@ static BOOL window_set_pending_activate( HWND hwnd, BOOL *withdrawn )
+@@ -2057,6 +2063,7 @@ static BOOL window_set_pending_activate( HWND hwnd, BOOL *withdrawn )
      if (!(data = get_win_data( hwnd ))) return FALSE;
      if ((pending = !!data->wm_state_serial)) data->pending_state.activate = TRUE;
      *withdrawn = data->pending_state.wm_state == WithdrawnState;
@@ -34,7 +34,7 @@ index 443bb38..c487542 100644
      release_win_data( data );
  
      return pending;
-@@ -2117,14 +2124,21 @@ static BOOL window_set_pending_activate( HWND hwnd, BOOL *withdrawn )
+@@ -2065,14 +2072,21 @@ static BOOL window_set_pending_activate( HWND hwnd, BOOL *withdrawn )
  void set_net_active_window( HWND hwnd, HWND previous )
  {
      struct x11drv_thread_data *data = x11drv_thread_data();

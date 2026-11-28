@@ -160,7 +160,7 @@ ADDONS
     timeout 10 "$WINESERVER_BIN" -w 2>/dev/null || true
 else
     echo "[1/6] Existing prefix detected at $TARGET_PREFIX."
-    # Proxies for interfaces a runtime added (patch 53: IExtractImage, the Libraries
+    # Proxies for interfaces a runtime added (patch 22: IExtractImage, the Libraries
     # panel's thumbnails): wineboot -u registers them only in a new prefix.
     "$WINE_BIN" regsvr32 /s actxprxy.dll || true
 fi

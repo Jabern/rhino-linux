@@ -1,5 +1,5 @@
 diff --git a/dlls/win32u/vulkan.c b/dlls/win32u/vulkan.c
-index 0e03ec3..1b09bc2 100644
+index c4e37a8..118e2bc 100644
 --- a/dlls/win32u/vulkan.c
 +++ b/dlls/win32u/vulkan.c
 @@ -26,6 +26,7 @@
@@ -10,7 +10,7 @@ index 0e03ec3..1b09bc2 100644
  #include <unistd.h>
  
  #include "ntstatus.h"
-@@ -1961,6 +1962,47 @@ static void win32u_vkDestroySwapchainKHR( VkDevice client_device, VkSwapchainKHR
+@@ -1953,6 +1954,47 @@ static void win32u_vkDestroySwapchainKHR( VkDevice client_device, VkSwapchainKHR
      free( swapchain );
  }
  
@@ -58,7 +58,7 @@ index 0e03ec3..1b09bc2 100644
  static VkResult win32u_vkAcquireNextImage2KHR( VkDevice client_device, const VkAcquireNextImageInfoKHR *acquire_info,
                                                 uint32_t *image_index )
  {
-@@ -1976,7 +2018,7 @@ static VkResult win32u_vkAcquireNextImage2KHR( VkDevice client_device, const VkA
+@@ -1968,7 +2010,7 @@ static VkResult win32u_vkAcquireNextImage2KHR( VkDevice client_device, const VkA
      acquire_info_host.swapchain = swapchain->obj.host.swapchain;
      acquire_info_host.semaphore = semaphore ? semaphore->host.semaphore : 0;
      acquire_info_host.fence = fence ? fence->host.fence : 0;
@@ -67,7 +67,7 @@ index 0e03ec3..1b09bc2 100644
  
      if (!res && get_surface_rect( surface->hwnd, &client_rect, get_dpi_for_window( surface->hwnd ) ) &&
          !extents_equals( &swapchain->extents, &client_rect ))
-@@ -2000,9 +2042,9 @@ static VkResult win32u_vkAcquireNextImageKHR( VkDevice client_device, VkSwapchai
+@@ -1992,9 +2034,9 @@ static VkResult win32u_vkAcquireNextImageKHR( VkDevice client_device, VkSwapchai
      RECT client_rect;
      VkResult res;
  

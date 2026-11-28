@@ -1,5 +1,5 @@
 diff --git a/dlls/ncrypt/main.c b/dlls/ncrypt/main.c
-index 03ff94e1d14..3d573de2d33 100644
+index 03ff94e..3d573de 100644
 --- a/dlls/ncrypt/main.c
 +++ b/dlls/ncrypt/main.c
 @@ -160,6 +160,14 @@ static struct object *create_key_object(enum algid algid, NCRYPT_PROV_HANDLE pro

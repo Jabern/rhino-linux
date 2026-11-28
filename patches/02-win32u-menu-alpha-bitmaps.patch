@@ -1,30 +1,20 @@
 diff --git a/dlls/win32u/menu.c b/dlls/win32u/menu.c
-index a700f44af78..1411cf29379 100644
+index a700f44..4830e1d 100644
 --- a/dlls/win32u/menu.c
 +++ b/dlls/win32u/menu.c
-@@ -2382,6 +2382,40 @@ got_bitmap:
+@@ -2382,6 +2382,30 @@ got_bitmap:
      /* handle fontsize > bitmap_height */
      top = (h>bm.bmHeight) ? rect->top + (h - bm.bmHeight) / 2 : rect->top;
      left=rect->left;
 +
-+    if (bm.bmBitsPixel == 32 && !IS_MAGIC_BITMAP(bmp_to_draw))
++    /* 32-bit DIB sections with an alpha channel (icons) are blended, as on Windows */
++    if (bm.bmBitsPixel == 32 && bm.bmBits && !IS_MAGIC_BITMAP(bmp_to_draw))
 +    {
++        const DWORD *bits = bm.bmBits;
++        int i, count = bm.bmWidth * abs( bm.bmHeight );
 +        BOOL has_alpha = FALSE;
-+        if (bm.bmBits)
-+        {
-+            const DWORD *p = (const DWORD *)bm.bmBits;
-+            int count = bm.bmWidth * abs(bm.bmHeight);
-+            int i;
-+            for (i = 0; i < count; i++)
-+            {
-+                if (p[i] & 0xff000000) { has_alpha = TRUE; break; }
-+            }
-+        }
-+        else
-+        {
-+            has_alpha = TRUE;
-+        }
 +
++        for (i = 0; i < count && !has_alpha; i++) has_alpha = !!(bits[i] & 0xff000000);
 +        if (has_alpha)
 +        {
 +            BLENDFUNCTION blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };

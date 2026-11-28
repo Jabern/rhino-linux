@@ -5,7 +5,7 @@ CAD software is architecturally built around a multi-window floating paradigm: f
 Tiling window managers (like Niri, Hyprland, Sway, or i3) assume every newly created top-level window should tile and split screen space. Without custom window rules, running Rhino under a tiling compositor leads to UX issues:
 - Middle-clicking creates the popup toolbox (`TabPanelDockBarFloatingForm`) as a tiled column or full-screen split instead of a small floater under the cursor.
 - Auto-tiling compresses Rhino's 4-viewport layout into narrow columns (e.g. 50% width), causing continuous DXVK swapchain recreation loops (`VK_ERROR_OUT_OF_DATE_KHR`) and stutter.
-- Under Wayland, X11 bridges (`xwayland-satellite`) can misroute pointer clicks across monitor boundaries unless Wine's coordinate origin is fixed (handled by Patch 20).
+- Under Wayland, X11 bridges (`xwayland-satellite`) can misroute pointer clicks across monitor boundaries unless Wine's coordinate origin is fixed (handled by Patch 21).
 
 ---
 

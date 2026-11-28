@@ -57,7 +57,7 @@ Windows Registry Editor Version 5.00
 "WindowFrame"="90 90 90"
 "WindowText"="230 230 230"
 
-; Patch 49: Rhino's WPF panels pick their Windows 10/11 (Aero2) styles, whose number fields
+; Patch 19: Rhino's WPF panels pick their Windows 10/11 (Aero2) styles, whose number fields
 ; follow Rhino's colors, instead of the fallback ones with a white background.
 [HKEY_CURRENT_USER\Software\Wine\AppDefaults\Rhino.exe\Uxtheme]
 "ReportTheme"="Y"

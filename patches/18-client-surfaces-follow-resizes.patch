@@ -1,0 +1,211 @@
+diff --git a/dlls/win32u/opengl.c b/dlls/win32u/opengl.c
+index 025045c..e521e68 100644
+--- a/dlls/win32u/opengl.c
++++ b/dlls/win32u/opengl.c
+@@ -671,6 +671,7 @@ struct framebuffer_surface
+     struct opengl_drawable *target;         /* driver drawable to present to */
+     SIZE size;                              /* size of the framebuffer objects */
+     BOOL resize;                            /* resize them once their frame is presented */
++    BOOL presented;                         /* a frame was presented at least once */
+ 
+     LONG gamma_serial;
+     GLuint program;
+@@ -1096,8 +1097,10 @@ static void framebuffer_surface_flush( struct opengl_drawable *drawable, UINT fl
+     else if (flags & GL_FLUSH_UPDATED || (flags & GL_FLUSH_ACTIVATE && surface->resize))
+     {
+         /* resizing discards the contents: when the size changed while the application drew its
+-         * frame, present it first, like a window drawable shows its last frame until the next */
+-        if (flags & GL_FLUSH_ACTIVATE) framebuffer_surface_resize( drawable );
++         * frame, present it first, like a window drawable shows its last frame until the next.
++         * A surface that never presented has no frame on screen, and the application may only
++         * read the pixels back (Rhino printing a viewport to an image): resize it now. */
++        if (flags & GL_FLUSH_ACTIVATE || !surface->presented) framebuffer_surface_resize( drawable );
+         else surface->resize = TRUE;
+     }
+ 
+@@ -1108,6 +1111,7 @@ static void framebuffer_surface_flush( struct opengl_drawable *drawable, UINT fl
+ 
+         if (flags & GL_FLUSH_PRESENT)
+         {
++            surface->presented = TRUE;
+             make_thread_context_current( surface->root_context, surface->target );
+             blit_framebuffer_surface( drawable );
+             opengl_drawable_swap( surface->target );
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+index 796bce9..e00673e 100644
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -333,10 +333,45 @@ static pthread_mutex_t surfaces_lock = PTHREAD_MUTEX_INITIALIZER;
+ static struct list client_surfaces = LIST_INIT( client_surfaces ); /* non-owning used client surfaces */
+ static struct list unused_surfaces = LIST_INIT( unused_surfaces ); /* owning unused client surfaces */
+ 
++/* Windows whose client surface changed size and haven't presented a frame since. The host
++ * drawable usually only follows the new size once a frame has been presented, so the first
++ * frame an application draws after a resize (in response to the WM_PAINT the resize caused)
++ * still has the old size, and the newly exposed part of the window stays black until the
++ * application happens to draw again. Remember such windows, and after that first present ask
++ * for one more frame by invalidating them, as the Windows compositor would show a full frame.
++ * Protected by surfaces_lock. */
++static HWND resized_surface_windows[32];
++
++static void add_resized_surface_window_locked( HWND hwnd )
++{
++    UINT i, free_slot = ARRAY_SIZE(resized_surface_windows);
++
++    for (i = 0; i < ARRAY_SIZE(resized_surface_windows); i++)
++    {
++        if (resized_surface_windows[i] == hwnd) return;
++        if (!resized_surface_windows[i] && free_slot == ARRAY_SIZE(resized_surface_windows)) free_slot = i;
++    }
++    if (free_slot < ARRAY_SIZE(resized_surface_windows)) resized_surface_windows[free_slot] = hwnd;
++}
++
++static BOOL take_resized_surface_window_locked( HWND hwnd )
++{
++    UINT i;
++
++    for (i = 0; i < ARRAY_SIZE(resized_surface_windows); i++)
++    {
++        if (resized_surface_windows[i] != hwnd) continue;
++        resized_surface_windows[i] = NULL;
++        return TRUE;
++    }
++    return FALSE;
++}
++
+ static void client_surface_detach_locked( struct client_surface *surface )
+ {
+     if (!surface->hwnd) return;
+ 
++    take_resized_surface_window_locked( surface->hwnd );
+     list_remove( &surface->entry );
+     surface->funcs->detach( surface );
+     surface->toplevel = NULL;
+@@ -395,6 +430,11 @@ static RECT get_client_surface_rects( HWND toplevel, HWND hwnd, RECT *monitor_re
+     return rect;
+ }
+ 
++static BOOL rect_size_differs( const RECT *a, const RECT *b )
++{
++    return a->right - a->left != b->right - b->left || a->bottom - a->top != b->bottom - b->top;
++}
++
+ static void client_surface_update_locked( struct client_surface *surface )
+ {
+     RECT virtual_rect = surface->virtual_rect, monitor_rect = surface->monitor_rect;
+@@ -407,6 +447,12 @@ static void client_surface_update_locked( struct client_surface *surface )
+            wine_dbgstr_rect( &surface->virtual_rect ), wine_dbgstr_rect( &surface->monitor_rect ) );
+     surface->funcs->update( surface );
+ 
++    if (rect_size_differs( &surface->monitor_rect, &monitor_rect ) && !IsRectEmpty( &monitor_rect ))
++    {
++        TRACE( "%s changed size, repainting after its next present\n", debugstr_client_surface( surface ) );
++        add_resized_surface_window_locked( surface->hwnd );
++    }
++
+     surface->updated = surface->updated || surface->toplevel != toplevel ||
+                        !EqualRect( &surface->virtual_rect, &virtual_rect ) ||
+                        !EqualRect( &surface->monitor_rect, &monitor_rect );
+@@ -467,6 +513,7 @@ void client_surface_release( struct client_surface *surface )
+ 
+ void client_surface_present( struct client_surface *surface )
+ {
++    BOOL repaint = FALSE;
+     HDC hdc = 0;
+     HWND hwnd;
+ 
+@@ -477,8 +524,17 @@ void client_surface_present( struct client_surface *surface )
+         if (surface->offscreen) hdc = NtUserGetDCEx( hwnd, 0, DCX_CACHE | DCX_USESTYLE );
+         surface->funcs->present( surface, hdc );
+         if (hdc) NtUserReleaseDC( hwnd, hdc );
++        repaint = take_resized_surface_window_locked( hwnd );
+     }
+     pthread_mutex_unlock( &surfaces_lock );
++
++    /* the frame just presented was likely drawn before the drawable followed the new size,
++     * see resized_surface_windows; have the application draw one more at the new size */
++    if (repaint)
++    {
++        TRACE( "hwnd %p presented its first frame after a resize, requesting another\n", hwnd );
++        NtUserRedrawWindow( hwnd, NULL, NULL, RDW_INVALIDATE );
++    }
+ }
+ 
+ void client_surface_update( struct client_surface *surface )
+diff --git a/dlls/winex11.drv/init.c b/dlls/winex11.drv/init.c
+index a4571f7..870cd6d 100644
+--- a/dlls/winex11.drv/init.c
++++ b/dlls/winex11.drv/init.c
+@@ -462,6 +462,12 @@ static void client_surface_update_geometry( HWND hwnd, struct x11drv_client_surf
+      * until the application presents one at the new size */
+     if (mask & (CWWidth | CWHeight))
+     {
++        /* The GL driver learns about the new size from the X server, on its own connection.
++         * An application can resize a window, render to it and read the pixels back without
++         * ever swapping buffers (e.g. printing a viewport to an image through a hidden window):
++         * make sure the server has applied the resize before this call returns, or the driver
++         * keeps rendering into a buffer of the old size and only that part of the image is valid. */
++        XSync( gdi_display, False );
+         surface->has_frame = FALSE;
+         InterlockedExchange( &surface->client.presented, FALSE );
+     }
+diff --git a/dlls/winex11.drv/opengl.c b/dlls/winex11.drv/opengl.c
+index d36a42e..c6a4a82 100644
+--- a/dlls/winex11.drv/opengl.c
++++ b/dlls/winex11.drv/opengl.c
+@@ -195,6 +195,7 @@ struct gl_drawable
+ {
+     struct opengl_drawable         base;
+     GLXDrawable                    drawable;     /* drawable for rendering with GL */
++    BOOL                           swapped;      /* EGL buffers were swapped at least once */
+ };
+ 
+ static struct gl_drawable *impl_from_opengl_drawable( struct opengl_drawable *base )
+@@ -1544,9 +1545,39 @@ static void x11drv_egl_surface_destroy( struct opengl_drawable *base )
+ 
+ static void x11drv_egl_surface_flush( struct opengl_drawable *base, UINT flags )
+ {
++    struct x11drv_client_surface *client = impl_from_client_surface( base->client );
++    struct gl_drawable *gl = impl_from_opengl_drawable( base );
++
+     TRACE( "%s\n", debugstr_opengl_drawable( base ) );
+ 
+     if (flags & GL_FLUSH_INTERVAL) funcs->p_eglSwapInterval( egl->display, abs( base->interval ) );
++
++    /* The driver only follows the size of a window surface when its buffers are swapped. An
++     * application can resize a window, draw into it and read the pixels back without ever
++     * swapping (Rhino printing a viewport to an image through a hidden window): re-create the
++     * surface of a window that never swapped, or only its old size would hold valid pixels.
++     * A window can only have one EGL surface, so destroy the old one first. */
++    if ((flags & GL_FLUSH_UPDATED) && !(flags & GL_FLUSH_PRESENT) && !gl->swapped)
++    {
++        EGLSurface old = base->surface, draw = funcs->p_eglGetCurrentSurface( EGL_DRAW ),
++                   read = funcs->p_eglGetCurrentSurface( EGL_READ );
++        EGLContext ctx = funcs->p_eglGetCurrentContext();
++
++        if (old && ctx != EGL_NO_CONTEXT && (draw == old || read == old))
++        {
++            funcs->p_eglMakeCurrent( egl->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT );
++            funcs->p_eglDestroySurface( egl->display, old );
++            if (!(base->surface = funcs->p_eglCreateWindowSurface( egl->display, egl_config_for_format( base->format ),
++                                                                   (void *)client->window, NULL )))
++                ERR( "Failed to re-create the EGL surface, error %#x\n", funcs->p_eglGetError() );
++            funcs->p_eglMakeCurrent( egl->display, draw == old ? base->surface : draw,
++                                     read == old ? base->surface : read, ctx );
++            /* a new surface starts with the default swap interval */
++            if (draw == old) funcs->p_eglSwapInterval( egl->display, abs( base->interval ) );
++            TRACE( "re-created the EGL surface for %s\n", debugstr_opengl_drawable( base ) );
++        }
++    }
++
+     if (!(flags & GL_FLUSH_PRESENT)) return;
+ 
+     /* before presenting: the damage event of the frame may be handled before this returns */
+@@ -1571,6 +1602,7 @@ static BOOL x11drv_egl_surface_swap( struct opengl_drawable *base )
+     InterlockedExchange( &base->client->presented, TRUE );
+ 
+     funcs->p_eglSwapBuffers( egl->display, gl->base.surface );
++    gl->swapped = TRUE;
+ 
+     if (InterlockedCompareExchange( &base->client->offscreen, 0, 0 ))
+         XFlush( gdi_display );

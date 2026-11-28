@@ -1,8 +1,8 @@
 diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
-index af9c99e..38e3587 100644
+index bec2771..b52b37b 100644
 --- a/dlls/winex11.drv/window.c
 +++ b/dlls/winex11.drv/window.c
-@@ -1210,8 +1210,13 @@ static void set_initial_wm_hints( Display *display, Window window )
+@@ -1174,8 +1174,13 @@ static void set_initial_wm_hints( Display *display, Window window )
      /* class hints */
      if ((class_hints = XAllocClassHint()))
      {

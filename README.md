@@ -248,21 +248,24 @@ Then pick the GPU under **Tools › Options › Rhino Render**, in **Device sett
 ## What the patches do
 
 Stock Wine crashes, shows blank panels or misplaces windows with Rhino. This
-project keeps 54 patches for Wine 11.20 (in [`patches/`](patches)), grouped here
-by what they fix:
+project keeps 23 patches for Wine 11.20 (in [`patches/`](patches)), one per
+feature they fix:
 
-- **Stability and speed**: OpenMP loop scheduling, thread pools, CPU affinity,
-  COM services, faster start (Rhino 8 ready in about 6 s instead of 12.6 s).
+- **Stability and speed**: OpenMP loop scheduling, `std::system_error`, a Vulkan
+  acquire that can't freeze Rhino, faster start (Rhino 8 ready in about 6 s
+  instead of 12.6 s).
 - **Cloud Zoo, licensing and the Script Editor**: WebView2 with GPU
-  DirectComposition, ECDSA sign-in keys, Session 0 services, HTML dialogs.
-- **Windows and menus**: layered and alpha-blended windows, task dialogs, the
-  start screen, popups, focus, maximizing and window placement under KWin,
-  Mutter and Cinnamon, the command history, interface sizes that apply at once,
-  material previews in the Libraries panel, typing with `en_DK` and similar locales.
+  DirectComposition, ECDSA sign-in keys, WMI across apartments, HTML dialogs.
+- **Windows and menus**: layered and child windows, menu icons, popups, focus,
+  maximizing and window placement under KWin, Mutter and Cinnamon, the command
+  history, interface sizes that apply at once, material previews in the
+  Libraries panel, typing with `en_DK` and similar locales.
 - **Viewports**: Vulkan and OpenGL surfaces that redraw on resize without black
   frames (also when a viewport is maximized), antialiasing on NVIDIA, smooth
-  frame pacing under Xwayland, raster printing (Rhino 5).
-- **Multi-monitor and Wayland**: monitor offsets, pointer drift, Wayland popups.
+  frame pacing under Xwayland, rotating and panning when Xwayland refuses
+  pointer warps, raster printing (Rhino 5).
+- **Multi-monitor**: monitor offsets, and a primary monitor that stays put under
+  Xwayland bridges such as `xwayland-satellite`.
 
 [docs/patches.md](docs/patches.md) explains each patch, and
 [patches/README.md](patches/README.md) lists them all.
@@ -276,8 +279,7 @@ By hand:
 ```bash
 git clone --branch wine-11.20 https://gitlab.winehq.org/wine/wine.git ~/src/wine
 cd ~/src/wine
-# every patch except 16, which is for Wine's Wayland driver only
-for p in /path/to/rhino-linux/patches/{0[1-9],1[0-5],1[7-9],[2-9][0-9]}-*.patch; do patch -p1 < "$p"; done
+for p in /path/to/rhino-linux/patches/*.patch; do patch -p1 < "$p"; done
 mkdir ~/src/build-wine && cd ~/src/build-wine
 ../wine/configure --enable-win64 --prefix=/opt/wine-rhino --without-capi
 make -j"$(nproc)" && sudo make install
@@ -299,10 +301,10 @@ flatpak run org.flatpak.Builder --user --install --install-deps-from=flathub \
 - Rhino 7's .NET Framework setup comes from [Rhino7-Linux](https://github.com/JonasPedrotti/Rhino7-Linux) by Jonas Pedrotti.
 - [Zink](https://docs.mesa3d.org/drivers/zink.html), Mesa's OpenGL on Vulkan, started by Erik Faye-Lund and developed by Mike Blumenkrantz and the Mesa contributors, is available for the OpenGL viewports.
 - [DXVK](https://github.com/doitsujin/dxvk) by Philip Rebohle and contributors runs Rhino's Direct3D, and [nvidia-libs](https://github.com/SveSop/nvidia-libs) by SveSop brings CUDA and OptiX to Rhino Render.
-- Thanks to [eqeka](https://github.com/eqeka) for testing, and for tracking down the straight Grasshopper wires (fixed in Patch 21) and the Grasshopper menu focus issue on Niri.
-- Thanks to [Gavin Metzler](https://github.com/gavinmetzler) for Patch 41 (antialiasing kept after a layout on NVIDIA) and Patch 42 (no focus stealing from the background), and for his testing and bug reports.
-- Thanks to [krolaper](https://github.com/krolaper) for Patches 46 and 47 (Rhino 5 raster print preview) and for finding that the runtime was built without CUPS printing.
-- Thanks to [embedk](https://github.com/embedk) for Patch 50 (maximized viewports drawn whole on NVIDIA), Patch 51 (the command history scrolls by its rows) and Patch 53 (material previews in the Libraries panel), and for finding the crash that Patch 54 fixes.
+- Thanks to [eqeka](https://github.com/eqeka) for testing, and for tracking down the straight Grasshopper wires (fixed in Patch 08) and the Grasshopper menu focus issue on Niri.
+- Thanks to [Gavin Metzler](https://github.com/gavinmetzler) for the NVIDIA antialiasing part of Patch 14 (kept after a layout) and Patch 16 (no focus stealing from the background), and for his testing and bug reports.
+- Thanks to [krolaper](https://github.com/krolaper) for the Rhino 5 raster print preview fixes in Patch 18 and for finding that the runtime was built without CUPS printing.
+- Thanks to [embedk](https://github.com/embedk) for the maximized viewports drawn whole in Patch 18, Patch 20 (the command history scrolls by its rows) and Patch 22 (material previews in the Libraries panel), and for finding the crash that Patch 23 fixes.
 - Thanks to alexander_rollay for the 3Dconnexion SpaceMouse setup, and to the McNeel forum testers whose reports led to the 1.5 fixes.
 - The ring scene in the picture at the top is one of [Bella's sample scenes](https://bellarender.com/scenes/).
 

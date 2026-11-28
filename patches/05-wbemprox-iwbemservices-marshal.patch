@@ -1,5 +1,5 @@
 diff --git a/dlls/wbemprox/services.c b/dlls/wbemprox/services.c
-index 7ca8979064e..8bb394f0fbe 100644
+index 7ca8979..8bb394f 100644
 --- a/dlls/wbemprox/services.c
 +++ b/dlls/wbemprox/services.c
 @@ -208,6 +208,7 @@ struct wbem_services
@@ -51,7 +51,7 @@ index 7ca8979064e..8bb394f0fbe 100644
      ws->cs.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": wbemprox_services.cs");
      if (context)
 diff --git a/dlls/wbemprox/tests/services.c b/dlls/wbemprox/tests/services.c
-index 4881cee745d..2c8a93711cd 100644
+index 4881cee..2c8a937 100644
 --- a/dlls/wbemprox/tests/services.c
 +++ b/dlls/wbemprox/tests/services.c
 @@ -285,6 +285,89 @@ static void test_namespaces(void)
