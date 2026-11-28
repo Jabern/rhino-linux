@@ -30,7 +30,7 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 | 18 | [`18-client-surfaces-follow-resizes`](../patches/18-client-surfaces-follow-resizes.patch) | `winex11.drv`, `win32u` | GL/Vulkan surfaces follow resizes |
 | 19 | [`19-uxtheme-report-theme-with-classic-controls`](../patches/19-uxtheme-report-theme-with-classic-controls.patch) | `uxtheme` | WPF's Windows 10/11 styles in dark mode |
 | 20 | [`20-riched20-line-scroll-by-row-height`](../patches/20-riched20-line-scroll-by-row-height.patch) | `riched20` | Command history scrolls by its rows |
-| 21 | [`21-monitors`](../patches/21-monitors.patch) | `win32u`, `winex11.drv` | Monitor offsets, primary monitor and DPI |
+| 21 | [`21-monitors`](../patches/21-monitors.patch) | `win32u`, `winex11.drv` | Monitor offsets and work areas, primary monitor and DPI |
 | 22 | [`22-shell32-iextractimage`](../patches/22-shell32-iextractimage.patch) | `shell32`, `combase`, `include` | Material previews in the Libraries panel |
 | 23 | [`23-win32u-kbd-layout-without-custom-lcid`](../patches/23-win32u-kbd-layout-without-custom-lcid.patch) | `win32u`, `user32` | Typing with a locale Windows has no LCID for |
 
@@ -168,14 +168,16 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 - **Problem**: the newest line of Rhino's command history was cut off. Rhino appends its text, then sends `WM_VSCROLL` `SB_BOTTOM` and `SB_LINEUP` to hide the trailing empty line. Wine scrolled one line by the default style's height, which falls back to 24 px when that style was never measured: with 15 px rows that is more than a row.
 - **Solution**: `SB_LINEUP` and `SB_LINEDOWN` scroll by the row at the top of the view, as native rich edit does, and the default line height falls back to the first row's height before 24 px. Wine's riched20 `editor` tests give the same results with and without it.
 
-### Patch 21: Monitor Offsets, Primary Monitor and DPI
+### Patch 21: Monitor Offsets and Work Areas, Primary Monitor and DPI
 - **Subsystem**: `dlls/win32u/window.c`, `dlls/winex11.drv/xrandr.c`, `dlls/winex11.drv/display.c`
 - **Problem**:
   - `get_maximized_rect` and `get_min_max_info` applied a monitor's offset to child windows too, whose coordinates are relative to their parent: a maximized MDI child on a secondary monitor moved off its parent.
+  - `SetWindowPlacement` moved the positions it is given into the monitor's work area, also for child windows. Rhino's viewports are MDI children, and a maximized one sits at -2,-2 in its parent; when the main window was restored or maximized, Rhino set that viewport's placement again, and Wine moved it to the work area's top left corner, 0,30 under a 30-pixel top panel. A strip of the Top viewport behind it and a black bar showed above it, and stayed when the window was then minimized and restored (Rhino 9 on KDE Wayland).
   - Under Xwayland bridges that change the XRandR primary output with the focus (`xwayland-satellite` under Niri), Wine's virtual screen origin moved with it, and windows and pointer coordinates were off by a monitor's width.
   - Rhino on Linux's Interface size sets Wine's `LogPixels`, which each process reads when it starts as its system DPI. The X11 driver also gave each monitor the system DPI of the process that set up the session's display cache, which then stayed for the whole session, and Rhino's per-monitor aware windows use the monitor's DPI: after a change Rhino often came up at the old size, or with menus, toolbars and panels at different sizes and black areas ([issue #4](https://github.com/Jabern/rhino-linux/issues/4)).
-- **Solution**: child windows are left out of the monitor adjustments; the monitor at the root origin (0, 0) is the primary one when there is one; and the X11 driver reports its monitors without a DPI, which win32u reads as the process's system DPI, so each process sees the DPI it started with, as on Windows after a scale change. Checked in Rhino 8: a start at 100 % right after 200 %, and a second Rhino at 200 % next to one at 100 %, are laid out at their own size.
-- **History**: until 1.5.9: 19, 20 and 52. The multi-monitor parts weren't checked again in 1.5.11 (one monitor here).
+- **Solution**: child windows are left out of the monitor adjustments, also out of `SetWindowPlacement`'s check that a window is on screen; the monitor at the root origin (0, 0) is the primary one when there is one; and the X11 driver reports its monitors without a DPI, which win32u reads as the process's system DPI, so each process sees the DPI it started with, as on Windows after a scale change. Checked in Rhino 8: a start at 100 % right after 200 %, and a second Rhino at 200 % next to one at 100 %, are laid out at their own size.
+- **Checked**: Rhino 9 with Perspective maximized, on KDE Wayland with NVIDIA: after restoring, maximizing and unminimizing the window, only Perspective shows, where Rhino's `SetWindowPlacement` call with -2,-2 had moved it to 0,30; the four-viewport layout and Rhino 8 are unchanged.
+- **History**: until 1.5.9: 19, 20 and 52. The `SetWindowPlacement` part is new in 1.5.11. The multi-monitor parts weren't checked again in 1.5.11 (one monitor here).
 
 ### Patch 22: Material Previews in the Libraries Panel
 - **Subsystem**: `include/shobjidl.idl`, `dlls/shell32/shfldr_fs.c`, `dlls/combase/usrmarshal.c`

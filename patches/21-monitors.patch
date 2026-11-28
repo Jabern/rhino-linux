@@ -1,5 +1,5 @@
 diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
-index e00673e..346b047 100644
+index e00673e..7e15dbd 100644
 --- a/dlls/win32u/window.c
 +++ b/dlls/win32u/window.c
 @@ -3148,11 +3148,13 @@ static BOOL get_maximized_rect( HWND hwnd, RECT *rect )
@@ -18,7 +18,25 @@ index e00673e..346b047 100644
          *rect = mon_info.rcWork;
      return TRUE;
  }
-@@ -4809,7 +4811,7 @@ MINMAXINFO get_min_max_info( HWND hwnd )
+@@ -3435,9 +3437,14 @@ static BOOL set_window_placement( HWND hwnd, const WINDOWPLACEMENT *wndpl, UINT
+     WINDOWPLACEMENT wp = *wndpl;
+     DWORD style;
+ 
+-    if (flags & PLACE_MIN) make_point_onscreen( &wp.ptMinPosition );
+-    if (flags & PLACE_MAX) make_point_onscreen( &wp.ptMaxPosition );
+-    if (flags & PLACE_RECT) make_rect_onscreen( &wp.rcNormalPosition );
++    /* a child window's positions are relative to its parent's client area, not the screen:
++     * a maximized MDI child at -2,-2 would move to the work area's top left corner */
++    if (!(get_window_long( hwnd, GWL_STYLE ) & WS_CHILD))
++    {
++        if (flags & PLACE_MIN) make_point_onscreen( &wp.ptMinPosition );
++        if (flags & PLACE_MAX) make_point_onscreen( &wp.ptMaxPosition );
++        if (flags & PLACE_RECT) make_rect_onscreen( &wp.rcNormalPosition );
++    }
+ 
+     TRACE( "%p: setting min %d,%d max %d,%d normal %s flags %x adjusted to min %d,%d max %d,%d normal %s\n",
+            hwnd, wndpl->ptMinPosition.x, wndpl->ptMinPosition.y,
+@@ -4809,7 +4816,7 @@ MINMAXINFO get_min_max_info( HWND hwnd )
  
      /* if the app didn't change the values, adapt them for the current monitor */
  
