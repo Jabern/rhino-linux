@@ -160,8 +160,12 @@ Tested with a SpacePilot Pro by alexander_rollay on the McNeel forum:
    Then unplug the SpaceMouse and plug it back in. With the app, the home page
    shows this step, with the command to copy, while a SpaceMouse is plugged in
    that Rhino can't read. FreeCAD and Blender keep working through spacenavd.
-2. In Rhino, run `PlugInManager`, click **Install…** and pick
-   `C:\Program Files\Rhino 8\Plug-ins\3dxrhino.rhp` (your Rhino version's folder).
+2. In Rhino 8, run `PlugInManager`, click **Install…** and pick
+   `C:\Program Files\Rhino 8\Plug-ins\3dxrhino.rhp` (Rhino 7: its own folder).
+   Rhino 9 leaves 3D mice to 3Dconnexion's 3DxWare, which doesn't run under
+   Wine; Rhino on Linux turns on its legacy plug-in instead
+   (`Rhino.Options.SpaceBall.UseLegacy` in Tools › Options › Advanced) from
+   Rhino's second start, after Rhino has written its settings once.
 
 ## Updating and uninstalling
 

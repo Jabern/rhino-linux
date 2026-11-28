@@ -578,5 +578,40 @@ if [ -n "$want_window" ] && [ -n "$colors_reg" ]; then
     fi
 fi
 
+# 3D mice in Rhino 9: its plug-in for them leaves the mouse to 3Dconnexion's 3DxWare,
+# which doesn't run under Wine. Rhino's legacy plug-in reads the mouse itself (with the
+# udev rule, README) once Rhino.Options.SpaceBall.UseLegacy is on (Tools > Options >
+# Advanced): set it in Rhino's settings, which Rhino writes at its first start.
+rhino_major="${RHINO_NAME//[^0-9]/}"
+if [ "${rhino_major:-0}" -ge 9 ] && command -v python3 >/dev/null 2>&1; then
+    for settings in "$WINEPREFIX"/drive_c/users/*/AppData/Roaming/McNeel/Rhinoceros/"$rhino_major".0/settings/settings-Scheme__Default.xml; do
+        [ -f "$settings" ] || continue
+        python3 - "$settings" <<'EOF' || true
+import os, sys, xml.etree.ElementTree as ET
+path = sys.argv[1]
+tree = ET.parse(path)
+inner = tree.getroot().find("settings")
+if inner is None:
+    sys.exit(0)
+def child(parent, key):
+    for c in parent.findall("child"):
+        if c.get("key") == key:
+            return c
+    return ET.SubElement(parent, "child", key=key)
+space_ball = child(child(inner, "Options"), "SpaceBall")
+entry = next((e for e in space_ball.findall("entry") if e.get("key") == "UseLegacy"), None)
+if entry is not None and (entry.text or "").strip() == "True":
+    sys.exit(0)
+if entry is None:
+    entry = ET.SubElement(space_ball, "entry", key="UseLegacy")
+entry.text = "True"
+if hasattr(ET, "indent"):
+    ET.indent(tree, "  ")
+tree.write(path + ".rhino-linux", encoding="utf-8", xml_declaration=True)
+os.replace(path + ".rhino-linux", path)
+EOF
+    done
+fi
+
 cd "$RHINO_DIR"
 exec "$WINE_BIN" "C:\\Program Files\\$RHINO_NAME\\System\\Rhino.exe" "${args[@]}"
