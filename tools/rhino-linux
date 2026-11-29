@@ -431,6 +431,7 @@ on_cloud_machine() {
 
 # Rhino 7 runs on the .NET Framework 4.8 installed into its prefix (not Wine
 # Mono) and draws its viewports with OpenGL 4.1.
+PREFIX_OVERRIDES="${WINEDLLOVERRIDES-}"
 if [ "$RHINO_MAJOR" = 7 ]; then
     export WINEDLLOVERRIDES="mscoree=native;$WINEDLLOVERRIDES"
     if [ "${RHINO_NO_VBLANK:-1}" = "1" ]; then
@@ -450,6 +451,28 @@ if use_broker; then
         rc=0; forward_to_broker "$WINEPREFIX" "${ORIG_ARGS[@]}" || rc=$?
         exit "$rc"
     fi
+fi
+
+# Wine updates a prefix at its first start with another runtime build, and registers its
+# DLLs again in rundll32. Rhino 7's prefix keeps the .NET Framework's mscoree out of
+# rundll32 (deploy-rhino.sh): its 32-bit DllRegisterServer fails there and shows "This
+# application could not be started". mscoree=native in the environment (above) comes
+# before that setting, so after each runtime update the box came up and Rhino 7 waited
+# 5 minutes for the update. Start the prefix without it first: the first Wine process
+# runs the update (wineboot --init), with its environment.
+prefix_out_of_date() {
+    local bin inf stamp
+    bin="$(dirname "$WINE_BIN")"
+    for inf in "$bin/../share/wine/wine.inf" "$bin/loader/wine.inf" ""; do
+        [ -f "$inf" ] && break
+    done
+    [ -n "$inf" ] || return 1   # Wine updates it as before
+    stamp="$(cat "$WINEPREFIX/.update-timestamp" 2>/dev/null)"
+    [ -f "$WINEPREFIX/system.reg" ] && [[ "$stamp" != disable* ]] && [ "$stamp" != "$(stat -c %Y "$inf")" ]
+}
+if [ "$RHINO_MAJOR" = 7 ] && prefix_out_of_date; then
+    echo "rhino-linux: updating the prefix for this Wine runtime" >&2
+    WINEDLLOVERRIDES="$PREFIX_OVERRIDES" WINEDEBUG=-all "$WINE_BIN" cmd /c exit >/dev/null 2>&1 || true
 fi
 
 # WebView2 (the Script Editor) on wined3d's Vulkan renderer, as deploy-rhino.sh
