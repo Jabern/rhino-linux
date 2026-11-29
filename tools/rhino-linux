@@ -467,7 +467,8 @@ prefix_out_of_date() {
         [ -f "$inf" ] && break
     done
     [ -n "$inf" ] || return 1   # Wine updates it as before
-    stamp="$(cat "$WINEPREFIX/.update-timestamp" 2>/dev/null)"
+    # wineboot writes it in text mode: "1795888936\r\n"
+    stamp="$(tr -d '\r' < "$WINEPREFIX/.update-timestamp" 2>/dev/null)"
     [ -f "$WINEPREFIX/system.reg" ] && [[ "$stamp" != disable* ]] && [ "$stamp" != "$(stat -c %Y "$inf")" ]
 }
 if [ "$RHINO_MAJOR" = 7 ] && prefix_out_of_date; then
