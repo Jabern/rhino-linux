@@ -1,0 +1,15 @@
+diff --git a/dlls/ntdll/sync.c b/dlls/ntdll/sync.c
+index 8bd5a29..2cf00f0 100644
+--- a/dlls/ntdll/sync.c
++++ b/dlls/ntdll/sync.c
+@@ -629,7 +629,9 @@ void WINAPI RtlReleaseSRWLockShared( RTL_SRWLOCK *lock )
+         --new.s.owners;
+     } while (InterlockedCompareExchange( u.l, new.l, old.l ) != old.l);
+ 
+-    if (!new.s.owners)
++    /* only exclusive waiters wait for the owners to go, and each counts itself in
++     * exclusive_waiters before it looks at them: with none counted, nobody waits */
++    if (!new.s.owners && new.s.exclusive_waiters)
+         RtlWakeAddressSingle( &u.s->owners );
+ }
+ 

@@ -1,6 +1,6 @@
 # Wine Patches for Rhinoceros on Linux
 
-This directory contains 23 topic patches for Wine 11.20 that make **McNeel Rhinoceros** run on Linux under X11 / Xwayland: viewports, WebView2 panels, Cloud Zoo sign-in, menus and window management. Patches that fix the same feature are kept as one patch. [docs/patches.md](../docs/patches.md) explains each patch, lists the patches removed in 1.5.11 and why, and maps the old numbers (01-54) to the new ones.
+This directory contains 26 topic patches for Wine 11.20 that make **McNeel Rhinoceros** run on Linux under X11 / Xwayland: viewports, WebView2 panels, Cloud Zoo sign-in, menus and window management. Patches that fix the same feature are kept as one patch. [docs/patches.md](../docs/patches.md) explains each patch, lists the patches removed in 1.5.11 and why, and maps the old numbers (01-54) to the new ones.
 
 ---
 
@@ -31,6 +31,9 @@ This directory contains 23 topic patches for Wine 11.20 that make **McNeel Rhino
 | **21** | `21-monitors.patch` | `win32u`, `winex11.drv` | Child windows aren't moved by a monitor's offset when maximized, nor into its work area by `SetWindowPlacement` (Rhino's maximized viewport no longer moves down by a top panel's height when the window is restored or maximized), the monitor at the root origin stays primary under Xwayland bridges, and monitors have no DPI of their own under X11, so a new interface size applies at once. |
 | **22** | `22-shell32-iextractimage.patch` | `shell32`, `combase`, `include` | Thumbnails from `IExtractImage` handlers, also under a ProgID: Rhino's Libraries panel shows material previews. By embedk. |
 | **23** | `23-win32u-kbd-layout-without-custom-lcid.patch` | `win32u`, `user32` | Keyboard layouts get US English when the locale has no LCID of its own (`en_DK`, `en_SE`): Rhino 9 no longer ends when one types in its command line. |
+| **24** | `24-faster-technical-display-mode.patch` | `ntdll`, `win32u`, `user32`, `include` | The heap goes on to the next free list after 16 blocks too small, and `GetKeyState` reads the key state from shared memory without a system call: Rhino 7's first Technical frame takes 54 s instead of 6 minutes. |
+| **25** | `25-ntdll-srw-release-without-waiters.patch` | `ntdll` | Releasing a shared SRW lock wakes nobody when no exclusive waiter is counted. |
+| **26** | `26-msvcrt-qsort-word-swap.patch` | `msvcrt` | `qsort` swaps aligned elements 8 or 4 bytes at a time instead of byte by byte, with the same comparisons and order: Rhino 8's first Technical frame takes 11.3 s instead of 11.6 s. |
 
 ---
 

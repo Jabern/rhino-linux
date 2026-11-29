@@ -1,6 +1,6 @@
 # Wine Patches Reference
 
-This repository keeps 23 patches against Wine 11.20 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
+This repository keeps 26 patches against Wine 11.20 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
 
 Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they follow up, and removed eight patches that had no effect for Rhino or worked against Windows' behavior: see [Removed in 1.5.11](#removed-in-1511) and [Old numbers](#old-numbers).
 
@@ -33,6 +33,9 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 | 21 | [`21-monitors`](../patches/21-monitors.patch) | `win32u`, `winex11.drv` | Monitor offsets and work areas, primary monitor and DPI |
 | 22 | [`22-shell32-iextractimage`](../patches/22-shell32-iextractimage.patch) | `shell32`, `combase`, `include` | Material previews in the Libraries panel |
 | 23 | [`23-win32u-kbd-layout-without-custom-lcid`](../patches/23-win32u-kbd-layout-without-custom-lcid.patch) | `win32u`, `user32` | Typing with a locale Windows has no LCID for |
+| 24 | [`24-faster-technical-display-mode`](../patches/24-faster-technical-display-mode.patch) | `ntdll`, `win32u`, `user32`, `include` | Technical display mode in Rhino 7 |
+| 25 | [`25-ntdll-srw-release-without-waiters`](../patches/25-ntdll-srw-release-without-waiters.patch) | `ntdll` | Releasing shared locks nobody waits for |
+| 26 | [`26-msvcrt-qsort-word-swap`](../patches/26-msvcrt-qsort-word-swap.patch) | `msvcrt` | Faster `qsort` swaps |
 
 ---
 
@@ -189,6 +192,24 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 - **Subsystem**: `dlls/win32u/input.c`, `dlls/user32/input.c`
 - **Problem**: with `LANG` (or `LC_MESSAGES`, `LC_ALL`) set to a locale such as `en_DK` or `en_SE`, Rhino 9 ended as soon as one typed in its command line, and its Help panel the same way (found by embedk, [PR #8](https://github.com/Jabern/rhino-linux/pull/8)). Windows knows these locales only as custom ones, with the LCID `LOCALE_CUSTOM_UNSPECIFIED` (0x1000), and Wine built the keyboard layout from the user locale: `0x10001000`. .NET's `InputLanguage` makes a culture of the layout's language, `CultureInfo(0x1000)`, which throws.
 - **Solution**: keyboard layouts get US English when the user locale has no LCID of its own (its primary language is neutral), in win32u and in user32's copy, and activating that layout is accepted. Rhino's language and formats still follow the locale. Checked in Rhino 9: typing works with `en_DK` and `en_SE`, and `de_DE` and `en_US` are unchanged.
+
+### Patch 24: Technical Display Mode in Rhino 7
+- **Subsystem**: `dlls/ntdll/heap.c`, `dlls/user32/input.c`, `dlls/win32u/winstation.c`, `include/ntuser.h`
+- **Problem**: Rhino 7 took 6 minutes (360 s) to draw the first frame of a scene of spheres in Technical display mode. Two parts of Wine were slow under it:
+  - **Heap**: a free list holds blocks of a range of sizes, and the heap walked a request's whole list for a block large enough. Rhino grows buffers step by step, so the list filled with freed blocks just too small, and each allocation took longer than the last.
+  - **`GetKeyState`**: Rhino 7 checks keys (Esc) in tight loops, on its main thread and its workers. In Wine each call was a system call into win32u, about 80 ns.
+- **Solution**: after 16 blocks too small, the heap takes a block of the next list, whose blocks are all large enough. win32u tells user32 which shared objects it found for the thread's input and desktop (in the thread's `ntuser_thread_info`), and user32's `GetKeyState` reads the key state there as win32u would, under the objects' seqlock. It still makes the system call when the thread's key state may be behind the desktop's or the object changed (another thread input after `AttachThreadInput`). 64-bit only.
+- **Checked**: Rhino 7's first Technical frame took 136 s with the heap change and 54 s with both (a mesh: 4.3 s, then 3.0 s); what remains is mostly Rhino's own code. Frame rates are unchanged: the GPU is the limit. `GetKeyState` takes 3 ns instead of 80 ns, and it returned what `NtUserGetKeyState` returned in 53 million checks, from threads with and without a window, while keys were pressed. In Rhino 8 the first Technical frame went from 12.2 s to 11.6 s.
+
+### Patch 25: Releasing Shared Locks Nobody Waits For
+- **Subsystem**: `dlls/ntdll/sync.c`
+- **Problem**: the last reader to release an SRW lock always called `RtlWakeAddressSingle`, even when nobody waited. Technical display mode in Rhino 7 and 8 takes such locks from many threads at once, and those calls contend for a spin lock of their own: about 7% of the main thread's time.
+- **Solution**: only exclusive waiters wait for the readers to go, and each counts itself in `exclusive_waiters` before it looks at them, so the release wakes only when one is counted. Checked in Technical display mode: `RtlWakeAddressSingle` and its spin lock are gone from the profile in Rhino 7 and 8, and Rhino 7's CPU use at 16 FPS went from 57% to 52%.
+
+### Patch 26: Faster `qsort` Swaps
+- **Subsystem**: `dlls/msvcrt/misc.c` (msvcrt, ucrtbase and the other C runtimes built from it)
+- **Problem**: Wine's `qsort` and `qsort_s` follow Microsoft's algorithm on purpose, so that equal elements end up in the same order as on Windows, and they swapped elements one byte at a time. Rhino 8 sorts a lot while it draws its first Technical frame: 13% of its main thread was in Wine's sort code, not counting Rhino's own comparisons.
+- **Solution**: elements whose address and size are multiples of 8 (or 4) bytes are swapped 8 (or 4) bytes at a time; others still byte by byte. The comparisons, and so the order, are unchanged. Checked: Wine's msvcrt `misc` tests pass. Sorting 200,000 elements made the same comparisons and gave the same order, and took 18% less time with 24-byte elements and 44% less with 64-byte ones. In Rhino 8 the sort code's share went from 13.1% to 10.6% of the main thread, and the first Technical frame from 11.6 s to 11.3 s.
 
 ---
 

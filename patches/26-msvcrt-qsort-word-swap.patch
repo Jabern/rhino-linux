@@ -1,0 +1,38 @@
+diff --git a/dlls/msvcrt/misc.c b/dlls/msvcrt/misc.c
+index 5930600..179f868 100644
+--- a/dlls/msvcrt/misc.c
++++ b/dlls/msvcrt/misc.c
+@@ -246,6 +246,33 @@ static inline void swap(char *l, char *r, size_t size)
+ {
+     char tmp;
+ 
++    /* elements are usually aligned and a multiple of 8 or 4 bytes long: move them a word at a
++     * time, not a byte (the comparisons, and so the order, stay the same) */
++    if (!(((ULONG_PTR)l | (ULONG_PTR)r | size) & (sizeof(UINT64) - 1)))
++    {
++        UINT64 *a = (UINT64 *)l, *b = (UINT64 *)r, t;
++
++        for (size /= sizeof(UINT64); size; size--)
++        {
++            t = *a;
++            *a++ = *b;
++            *b++ = t;
++        }
++        return;
++    }
++    if (!(((ULONG_PTR)l | (ULONG_PTR)r | size) & (sizeof(UINT32) - 1)))
++    {
++        UINT32 *a = (UINT32 *)l, *b = (UINT32 *)r, t;
++
++        for (size /= sizeof(UINT32); size; size--)
++        {
++            t = *a;
++            *a++ = *b;
++            *b++ = t;
++        }
++        return;
++    }
++
+     while(size--) {
+         tmp = *l;
+         *l++ = *r;

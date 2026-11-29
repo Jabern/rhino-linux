@@ -1,0 +1,205 @@
+diff --git a/dlls/ntdll/heap.c b/dlls/ntdll/heap.c
+index feee54e..f2fa5f3 100644
+--- a/dlls/ntdll/heap.c
++++ b/dlls/ntdll/heap.c
+@@ -1106,9 +1106,14 @@ static SUBHEAP *create_subheap( struct heap *heap, DWORD flags, SIZE_T total_siz
+ }
+ 
+ 
++/* blocks too small for a request that find_free_block looks at in the request's own free
++ * list before it goes on to the next list, whose blocks are all large enough */
++#define FREE_LIST_MAX_SKIPPED 16
++
+ static struct block *find_free_block( struct heap *heap, ULONG flags, SIZE_T block_size )
+ {
+-    struct list *ptr = &find_free_list( heap, block_size, FALSE )->entry;
++    unsigned int index = get_free_list_index( block_size ), skipped = 0;
++    struct list *ptr = &heap->free_lists[index].entry;
+     struct entry *entry;
+     struct block *block;
+     SIZE_T total_size;
+@@ -1127,6 +1132,13 @@ static struct block *find_free_block( struct heap *heap, ULONG flags, SIZE_T blo
+             list_remove( &entry->entry );
+             return block;
+         }
++        /* A list holds blocks of a range of sizes. When a program grows a buffer step by
++         * step, the list of the request's size fills with freed blocks just too small for
++         * it, and walking all of them made each allocation slower than the last (Rhino 7's
++         * Technical display mode spent minutes here). After a few, take a block of the next
++         * list instead: all of its blocks are large enough. */
++        if (++skipped == FREE_LIST_MAX_SKIPPED && index + 1 < FREE_LIST_COUNT)
++            ptr = &heap->free_lists[index + 1].entry;
+     }
+ 
+     /* make sure we can fit the block and a free entry at the end */
+diff --git a/dlls/user32/input.c b/dlls/user32/input.c
+index 7ff5ed3..805ac09 100644
+--- a/dlls/user32/input.c
++++ b/dlls/user32/input.c
+@@ -28,10 +28,92 @@
+ #include "dbt.h"
+ #include "wine/debug.h"
+ #include "wine/plugplay.h"
++#include "wine/server_protocol.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(win);
+ WINE_DECLARE_DEBUG_CHANNEL(keyboard);
+ 
++#ifdef _WIN64
++
++#if defined(__x86_64__)
++/* keeps the compiler from moving reads of the shared object across the seqlock reads */
++#define SHARED_READ_FENCE do { __asm__ __volatile__( "" ::: "memory" ); } while (0)
++#else
++#define SHARED_READ_FENCE MemoryBarrier()
++#endif
++
++static UINT64 shared_read_begin( const shared_object_t *object )
++{
++    UINT64 seq;
++
++    while ((seq = ReadNoFence64( &object->seq )) & 1) YieldProcessor();
++    SHARED_READ_FENCE;
++    return seq;
++}
++
++static BOOL shared_read_end( const shared_object_t *object, UINT64 seq )
++{
++    SHARED_READ_FENCE;
++    return ReadNoFence64( &object->seq ) == seq;
++}
++
++/* NtUserGetKeyState without the system call: the key state of the thread input that
++ * win32u found for this thread, used when it holds its own state or the same as its
++ * desktop. FALSE when win32u has to look again or ask wineserver. */
++static BOOL get_key_state_shared( INT vkey, SHORT *state )
++{
++    struct ntuser_thread_info *info = NtUserGetThreadInfo();
++    const shared_object_t *input = (const shared_object_t *)(UINT_PTR)info->input_shm;
++    const shared_object_t *desktop = (const shared_object_t *)(UINT_PTR)info->desktop_shm;
++    UINT64 seq, serial;
++    BOOL valid, current;
++
++    if (!input) return FALSE;
++    do
++    {
++        seq = shared_read_begin( input );
++        valid = input->id == info->input_shm_id;
++        current = !!input->shm.input.keystate_lock;
++        serial = input->shm.input.keystate_serial;
++        *state = (signed char)(input->shm.input.keystate[vkey & 0xff] & 0x81);
++    } while (!shared_read_end( input, seq ));
++    if (!valid) return FALSE;
++
++    if (!current)
++    {
++        if (!desktop) return FALSE;
++        do
++        {
++            seq = shared_read_begin( desktop );
++            current = serial == desktop->shm.desktop.keystate_serial;
++        } while (!shared_read_end( desktop, seq ));
++    }
++    return current;
++}
++
++#endif  /* _WIN64 */
++
++/***********************************************************************
++ *		GetKeyState (USER32.@)
++ *
++ * Programs check keys such as Esc from many threads while they work, Rhino 7 in
++ * tight loops: read the state from shared memory where win32u would, and make the
++ * system call only when that isn't enough.
++ */
++SHORT WINAPI GetKeyState( INT vkey )
++{
++#ifdef _WIN64
++    SHORT state;
++
++    if (get_key_state_shared( vkey, &state ))
++    {
++        TRACE_(keyboard)( "key (0x%x) -> %x\n", vkey, state );
++        return state;
++    }
++#endif
++    return NtUserGetKeyState( vkey );
++}
++
+ /* The language of keyboard layouts, as in win32u: US English for a user locale
+  * without an LCID of its own (LOCALE_CUSTOM_UNSPECIFIED, such as en-DK). */
+ static LANGID get_locale_kbd_langid(void)
+diff --git a/dlls/user32/user32.spec b/dlls/user32/user32.spec
+index 241b400..4104a50 100644
+--- a/dlls/user32/user32.spec
++++ b/dlls/user32/user32.spec
+@@ -581,7 +581,7 @@
+ @ stdcall GetKBCodePage()
+ @ stdcall GetKeyNameTextA(long ptr long)
+ @ stdcall GetKeyNameTextW(long ptr long) NtUserGetKeyNameText
+-@ stdcall -import GetKeyState(long) NtUserGetKeyState
++@ stdcall GetKeyState(long)
+ @ stdcall GetKeyboardLayout(long) NtUserGetKeyboardLayout
+ @ stdcall GetKeyboardLayoutList(long ptr) NtUserGetKeyboardLayoutList
+ @ stdcall GetKeyboardLayoutNameA(ptr)
+diff --git a/dlls/win32u/winstation.c b/dlls/win32u/winstation.c
+index 3c55a80..4b679a3 100644
+--- a/dlls/win32u/winstation.c
++++ b/dlls/win32u/winstation.c
+@@ -79,6 +79,18 @@ static struct session_thread_data *get_session_thread_data(void)
+     return thread_info->session_data;
+ }
+ 
++/* user32's GetKeyState reads the key state from the objects found for the thread itself,
++ * without a system call: tell it which they are */
++static void publish_key_state_objects( const struct session_thread_data *data )
++{
++    struct ntuser_thread_info *info = get_user_thread_info()->client_info;
++
++    if (!info) return;
++    info->input_shm = (UINT_PTR)data->shared_input.object;
++    info->input_shm_id = data->shared_input.id;
++    info->desktop_shm = (UINT_PTR)data->shared_desktop;
++}
++
+ void shared_object_acquire_seqlock( const shared_object_t *object, UINT64 *seq )
+ {
+     while ((*seq = ReadNoFence64( &object->seq )) & 1) YieldProcessor();
+@@ -220,6 +232,7 @@ NTSTATUS get_shared_desktop( struct object_lock *lock, const desktop_shm_t **des
+ 
+         data->shared_desktop = find_shared_session_object( locator.id, locator.offset );
+         if (!(object = data->shared_desktop)) return STATUS_INVALID_HANDLE;
++        publish_key_state_objects( data );
+     }
+ 
+     if (!lock->id || !shared_object_release_seqlock( object, lock->seq ))
+@@ -331,6 +344,7 @@ NTSTATUS get_shared_input( UINT tid, struct object_lock *lock, const input_shm_t
+     do { status = try_get_shared_input( tid, lock, input_shm, cache ); }
+     while (!status && !cache->id);
+ 
++    if (cache == &data->shared_input) publish_key_state_objects( data );
+     return status;
+ }
+ 
+@@ -593,6 +607,7 @@ BOOL WINAPI NtUserSetThreadDesktop( HDESK handle )
+         struct session_thread_data *data = get_session_thread_data();
+         data->shared_desktop = find_shared_session_object( locator.id, locator.offset );
+         memset( &data->shared_foreground, 0, sizeof(data->shared_foreground) );
++        publish_key_state_objects( data );
+         thread_info->top_window = 0;
+         thread_info->msg_window = 0;
+         if (was_virtual_desktop != is_virtual_desktop()) update_display_cache( TRUE );
+diff --git a/include/ntuser.h b/include/ntuser.h
+index be41b33..18f1393 100644
+--- a/include/ntuser.h
++++ b/include/ntuser.h
+@@ -126,6 +126,9 @@ struct ntuser_thread_info
+     UINT           dpi_context;       /* DPI awareness context */
+     UINT64         client_imm;        /* client IMM thread info */
+     UINT64         wmchar_data;       /* client data for WM_CHAR mappings */
++    UINT64         input_shm;         /* shared object of the thread input that win32u found */
++    UINT64         input_shm_id;      /* the id that object had then */
++    UINT64         desktop_shm;       /* shared object of the thread desktop that win32u found */
+ };
+ 
+ #ifndef WINE_UNIX_LIB
