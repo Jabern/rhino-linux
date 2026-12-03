@@ -162,12 +162,32 @@ rhino_flatpak_command_path() {
     [ -n "$app_path" ] && echo "${app_path%/*/*/*/*}/current/active/files/bin/rhino-linux"
 }
 
+# Writes menu entry $1 with the text $2, only when it differs and in one step: the
+# entry is built next to it under a name menus ignore, then renamed over it. Menus
+# that watch the folder never read an empty or half-written entry: gnome-menus,
+# which Arc Menu uses, crashed GNOME Shell on one when entries were rewritten in
+# place (issue #10). Returns non-zero when nothing changed.
+rhino_write_desktop_entry() {
+    local file="$1" text="$2" tmp
+    if [ -f "$file" ] && [ "$(< "$file")" = "$text" ]; then
+        [ -x "$file" ] || chmod +x "$file"
+        return 1
+    fi
+    tmp="${file%/*}/.${file##*/}.$$.tmp"
+    if printf '%s\n' "$text" > "$tmp" && chmod +x "$tmp" && mv -f "$tmp" "$file"; then
+        return 0
+    fi
+    rm -f "$tmp"
+    return 2
+}
+
 # One menu entry per installed version, named after its folder ("Rhino 9 WIP"),
 # with the icon of its own Rhino.exe and the window class rhino-linux gives it
 # (WINE_WM_CLASS=rhinoN), so menus and taskbars keep the versions apart as on
-# Windows. Entries of versions no longer installed are removed.
+# Windows. Entries of versions no longer installed are removed. Entries already
+# up to date are left alone, so opening the app usually changes nothing.
 rhino_write_menu_entries() {
-    local tools v prefix name file icon exec_cmd fallback_icon try_exec=""
+    local tools v prefix name file icon exec_cmd exec_lines fallback_icon try_exec="" changed=0
     tools="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     if [ -n "${FLATPAK_ID:-}" ]; then
         exec_cmd="flatpak run --command=rhino-linux $FLATPAK_ID"
@@ -185,6 +205,7 @@ rhino_write_menu_entries() {
         # where Flatpak versions before 1.3.1 put their icons
         [ -n "${FLATPAK_ID:-}" ] && rm -f "$HOME/.local/share/icons/hicolor/256x256/apps/$icon.png"
         if ! name="$(find_rhino_dir "$prefix" "$v")"; then
+            [ -e "$file" ] && changed=1
             rm -f "$file" "$RHINO_ICON_DIR/$icon.png"
             continue
         fi
@@ -196,12 +217,14 @@ rhino_write_menu_entries() {
         else
             icon="$fallback_icon"
         fi
-        cat > "$file" << ENTRY
+        exec_lines="Exec=$exec_cmd --version $v %F"
+        [ -n "$try_exec" ] && exec_lines+=$'\n'"TryExec=$try_exec"
+        if rhino_write_desktop_entry "$file" "$(cat << ENTRY
 [Desktop Entry]
 Name=$name
 GenericName=3D CAD Modeler
 Comment=Design, model and fabricate with $name
-Exec=$exec_cmd --version $v %F
+$exec_lines
 Icon=$icon
 Terminal=false
 Type=Application
@@ -210,10 +233,12 @@ MimeType=application/x-3dm;
 StartupWMClass=rhino$v
 StartupNotify=true
 ENTRY
-        [ -n "$try_exec" ] && sed -i "/^Exec=/a TryExec=$try_exec" "$file"
-        chmod +x "$file"
+)"; then
+            changed=1
+        fi
     done
-    if command -v update-desktop-database >/dev/null 2>&1; then
+    if [ "$changed" -eq 1 ] && command -v update-desktop-database >/dev/null 2>&1; then
         update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
     fi
+    return 0
 }

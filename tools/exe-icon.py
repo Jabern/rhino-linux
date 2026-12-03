@@ -7,6 +7,7 @@ Reads the PE resources directly, so it needs nothing outside Python's standard
 library for PNG icons (Rhino's 256 px icons are PNG); older bitmap icons are
 converted with GdkPixbuf when it is available. Exits 1 when no icon is found.
 """
+import os
 import struct
 import sys
 
@@ -113,8 +114,25 @@ def main():
         sys.exit(f"{sys.argv[1]}: {e}")
     if not png:
         sys.exit(f"{sys.argv[1]}: no icon found")
-    with open(sys.argv[2], "wb") as f:
-        f.write(png)
+    out = sys.argv[2]
+    try:
+        with open(out, "rb") as f:
+            same = f.read() == png
+    except OSError:
+        same = False
+    if not same:
+        # in one step, as rhino_write_desktop_entry writes menu entries
+        tmp = os.path.join(os.path.dirname(out) or ".", f".{os.path.basename(out)}.{os.getpid()}.tmp")
+        try:
+            with open(tmp, "wb") as f:
+                f.write(png)
+            os.replace(tmp, out)
+        except OSError as e:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            sys.exit(f"{out}: {e}")
     print(size)
 
 

@@ -825,9 +825,10 @@ if [ "$SKIP_DESKTOP" -eq 0 ]; then
     fi
 
     # Opens the newest Rhino and .3dm files; the menu lists every version
-    # through rhino_write_menu_entries instead.
+    # through rhino_write_menu_entries instead. Both entries are written in one
+    # step and only when they change (rhino_write_desktop_entry).
     rm -f "$APPS_DIR/rhino-9.desktop"   # its name before 1.2
-    cat << EOF > "$APPS_DIR/rhino-linux.desktop"
+    rhino_write_desktop_entry "$APPS_DIR/rhino-linux.desktop" "$(cat << EOF
 [Desktop Entry]
 Name=Rhinoceros
 GenericName=3D CAD Modeler
@@ -841,11 +842,11 @@ MimeType=application/x-3dm;
 NoDisplay=true
 StartupNotify=true
 EOF
-    chmod +x "$APPS_DIR/rhino-linux.desktop"
+)" || true
 
     # The setup and maintenance app (needs Python with GTK 4 and libadwaita).
     if python3 -c 'import gi; gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1")' 2>/dev/null; then
-        cat << EOF > "$APPS_DIR/io.github.jabern.RhinoOnLinux.desktop"
+        rhino_write_desktop_entry "$APPS_DIR/io.github.jabern.RhinoOnLinux.desktop" "$(cat << EOF
 [Desktop Entry]
 Name=Rhino on Linux
 GenericName=Rhino setup and maintenance
@@ -858,6 +859,7 @@ Categories=Utility;
 MimeType=application/x-rhino-installer;application/x-rhino-package;application/x-grasshopper-assembly;application/x-grasshopper-userobject;
 StartupNotify=true
 EOF
+)" || true
     fi
 
     # File types for models and plug-ins, so double-clicking them works.
