@@ -1,6 +1,6 @@
 # Wine Patches for Rhinoceros on Linux
 
-This directory contains 26 topic patches for Wine 11.20 that make **McNeel Rhinoceros** run on Linux under X11 / Xwayland: viewports, WebView2 panels, Cloud Zoo sign-in, menus and window management. Patches that fix the same feature are kept as one patch. [docs/patches.md](../docs/patches.md) explains each patch, lists the patches removed in 1.5.11 and why, and maps the old numbers (01-54) to the new ones.
+This directory contains 27 topic patches for Wine 11.20 that make **McNeel Rhinoceros** run on Linux under X11 / Xwayland: viewports, WebView2 panels, Cloud Zoo sign-in, menus and window management. Patches that fix the same feature are kept as one patch. [docs/patches.md](../docs/patches.md) explains each patch, lists the patches removed in 1.5.11 and why, and maps the old numbers (01-54) to the new ones.
 
 ---
 
@@ -34,6 +34,7 @@ This directory contains 26 topic patches for Wine 11.20 that make **McNeel Rhino
 | **24** | `24-faster-technical-display-mode.patch` | `ntdll`, `win32u`, `user32`, `include` | The heap goes on to the next free list after 16 blocks too small, and `GetKeyState` reads the key state from shared memory without a system call: Rhino 7's first Technical frame takes 54 s instead of 6 minutes. |
 | **25** | `25-ntdll-srw-release-without-waiters.patch` | `ntdll` | Releasing a shared SRW lock wakes nobody when no exclusive waiter is counted. |
 | **26** | `26-msvcrt-qsort-word-swap.patch` | `msvcrt` | `qsort` swaps aligned elements 8 or 4 bytes at a time instead of byte by byte, with the same comparisons and order: Rhino 8's first Technical frame takes 11.3 s instead of 11.6 s. |
+| **27** | `27-win32u-surface-switch-keeps-gl-vulkan-frames.patch` | `win32u` | When a window goes from its first surface to drawing directly, the old surface's bits are no longer copied over what its GL and Vulkan surfaces show: Rhino 9's dialogs (Select Color) no longer come up partly white until hovered. |
 
 ---
 

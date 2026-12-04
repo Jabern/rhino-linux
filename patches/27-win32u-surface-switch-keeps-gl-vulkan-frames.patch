@@ -1,0 +1,95 @@
+diff --git a/dlls/win32u/dce.c b/dlls/win32u/dce.c
+index abef61c..641f045 100644
+--- a/dlls/win32u/dce.c
++++ b/dlls/win32u/dce.c
+@@ -1686,8 +1686,9 @@ void move_window_bits( HWND hwnd, const struct window_rects *rects, const RECT *
+  *
+  * Move the window bits from a previous window surface when its surface is recreated.
+  */
+-void move_window_bits_surface( HWND hwnd, const RECT *window_rect, struct window_surface *old_surface,
+-                               const RECT *old_visible_rect, const RECT *valid_rects )
++void move_window_bits_surface( HWND hwnd, const RECT *window_rect, const RECT *visible_rect,
++                               struct window_surface *old_surface, const RECT *old_visible_rect,
++                               const RECT *valid_rects )
+ {
+     char buffer[FIELD_OFFSET( BITMAPINFO, bmiColors[256] )];
+     BITMAPINFO *info = (BITMAPINFO *)buffer;
+@@ -1703,6 +1704,11 @@ void move_window_bits_surface( HWND hwnd, const RECT *window_rect, struct window
+     OffsetRect( &src, -old_visible_rect->left, -old_visible_rect->top );
+     OffsetRect( &dst, -window_rect->left, -window_rect->top );
+ 
++    /* The old surface never held what the window's GL and Vulkan surfaces show on screen
++     * themselves; copying it there would paint over their frames until the next one. */
++    exclude_onscreen_client_surfaces( hwnd, hdc, visible_rect->left - window_rect->left,
++                                      visible_rect->top - window_rect->top );
++
+     window_surface_lock( old_surface );
+     bits = window_surface_get_color( old_surface, info );
+     NtGdiSetDIBitsToDeviceInternal( hdc, dst.left, dst.top, dst.right - dst.left, dst.bottom - dst.top,
+diff --git a/dlls/win32u/win32u_private.h b/dlls/win32u/win32u_private.h
+index 2c92515..47c7768 100644
+--- a/dlls/win32u/win32u_private.h
++++ b/dlls/win32u/win32u_private.h
+@@ -51,8 +51,9 @@ extern struct window_surface *get_driver_window_surface( struct window_surface *
+ extern void erase_now( HWND hwnd, UINT rdw_flags );
+ extern void flush_window_surfaces( BOOL idle );
+ extern void move_window_bits( HWND hwnd, const struct window_rects *rects, const RECT *valid_rects );
+-extern void move_window_bits_surface( HWND hwnd, const RECT *window_rect, struct window_surface *old_surface,
+-                                      const RECT *old_visible_rect, const RECT *valid_rects );
++extern void move_window_bits_surface( HWND hwnd, const RECT *window_rect, const RECT *visible_rect,
++                                      struct window_surface *old_surface, const RECT *old_visible_rect,
++                                      const RECT *valid_rects );
+ extern void register_window_surface( struct window_surface *old,
+                                      struct window_surface *new );
+ 
+@@ -277,6 +278,7 @@ extern BOOL is_virtual_desktop(void);
+ extern BOOL is_service_process(void);
+ 
+ /* window.c */
++extern void exclude_onscreen_client_surfaces( HWND hwnd, HDC hdc, int offset_x, int offset_y );
+ struct tagWND;
+ extern BOOL client_to_screen( HWND hwnd, POINT *pt );
+ extern void destroy_thread_windows(void);
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+index 7e15dbd..469be67 100644
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -405,6 +405,28 @@ void detach_client_surfaces( HWND hwnd )
+     pthread_mutex_unlock( &surfaces_lock );
+ }
+ 
++/* Exclude from hdc, a DC on the window rect of hwnd, the parts of hwnd that GL and Vulkan
++ * surfaces show on screen (their client windows are not offscreen): what draws through
++ * the window's surface or DC, like the bits of its previous surface, belongs elsewhere.
++ * offset_x and offset_y: the visible rect, which client surface rects are relative to,
++ * relative to the window rect. */
++void exclude_onscreen_client_surfaces( HWND hwnd, HDC hdc, int offset_x, int offset_y )
++{
++    struct client_surface *surface;
++    RECT rect;
++
++    pthread_mutex_lock( &surfaces_lock );
++    LIST_FOR_EACH_ENTRY( surface, &client_surfaces, struct client_surface, entry )
++    {
++        if (surface->toplevel != hwnd || InterlockedCompareExchange( &surface->offscreen, 0, 0 )) continue;
++        rect = surface->virtual_rect;
++        OffsetRect( &rect, offset_x, offset_y );
++        TRACE( "%s, excluding %s\n", debugstr_client_surface( surface ), wine_dbgstr_rect( &rect ) );
++        NtGdiExcludeClipRect( hdc, rect.left, rect.top, rect.right, rect.bottom );
++    }
++    pthread_mutex_unlock( &surfaces_lock );
++}
++
+ static RECT get_client_surface_rects( HWND toplevel, HWND hwnd, RECT *monitor_rect )
+ {
+     struct ratio dpi = get_dpi_for_window( hwnd ), raw_dpi;
+@@ -2620,7 +2642,8 @@ static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, stru
+                 valid_rects = rects;
+ 
+                 if (old_surface != new_surface)
+-                    move_window_bits_surface( hwnd, &new_rects->window, old_surface, &old_rects.visible, valid_rects );
++                    move_window_bits_surface( hwnd, &new_rects->window, &new_rects->visible, old_surface,
++                                              &old_rects.visible, valid_rects );
+                 else
+                 {
+                     OffsetRect( &rects[1], new_rects->visible.left - old_rects.visible.left, new_rects->visible.top - old_rects.visible.top );

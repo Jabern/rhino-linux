@@ -248,7 +248,7 @@ Then pick the GPU under **Tools › Options › Rhino Render**, in **Device sett
 ## What the patches do
 
 Stock Wine crashes, shows blank panels or misplaces windows with Rhino. This
-project keeps 26 patches for Wine 11.20 (in [`patches/`](patches)), one per
+project keeps 27 patches for Wine 11.20 (in [`patches/`](patches)), one per
 feature they fix:
 
 - **Stability and speed**: OpenMP loop scheduling, `std::system_error`, a Vulkan
@@ -260,7 +260,8 @@ feature they fix:
 - **Windows and menus**: layered and child windows, menu icons, popups, focus,
   maximizing and window placement under KWin, Mutter and Cinnamon, the command
   history, interface sizes that apply at once, material previews in the
-  Libraries panel, typing with `en_DK` and similar locales.
+  Libraries panel, typing with `en_DK` and similar locales, Rhino 9 dialogs that
+  open fully drawn.
 - **Viewports**: Vulkan and OpenGL surfaces that redraw on resize without black
   frames (also when a viewport is maximized), antialiasing on NVIDIA, smooth
   frame pacing under Xwayland, rotating and panning when Xwayland refuses

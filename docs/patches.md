@@ -1,6 +1,6 @@
 # Wine Patches Reference
 
-This repository keeps 26 patches against Wine 11.20 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
+This repository keeps 27 patches against Wine 11.20 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
 
 Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they follow up, and removed eight patches that had no effect for Rhino or worked against Windows' behavior: see [Removed in 1.5.11](#removed-in-1511) and [Old numbers](#old-numbers).
 
@@ -36,6 +36,7 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 | 24 | [`24-faster-technical-display-mode`](../patches/24-faster-technical-display-mode.patch) | `ntdll`, `win32u`, `user32`, `include` | Technical display mode in Rhino 7 |
 | 25 | [`25-ntdll-srw-release-without-waiters`](../patches/25-ntdll-srw-release-without-waiters.patch) | `ntdll` | Releasing shared locks nobody waits for |
 | 26 | [`26-msvcrt-qsort-word-swap`](../patches/26-msvcrt-qsort-word-swap.patch) | `msvcrt` | Faster `qsort` swaps |
+| 27 | [`27-win32u-surface-switch-keeps-gl-vulkan-frames`](../patches/27-win32u-surface-switch-keeps-gl-vulkan-frames.patch) | `win32u` | Dialogs drawn whole when they open |
 
 ---
 
@@ -210,6 +211,13 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 - **Subsystem**: `dlls/msvcrt/misc.c` (msvcrt, ucrtbase and the other C runtimes built from it)
 - **Problem**: Wine's `qsort` and `qsort_s` follow Microsoft's algorithm on purpose, so that equal elements end up in the same order as on Windows, and they swapped elements one byte at a time. Rhino 8 sorts a lot while it draws its first Technical frame: 13% of its main thread was in Wine's sort code, not counting Rhino's own comparisons.
 - **Solution**: elements whose address and size are multiples of 8 (or 4) bytes are swapped 8 (or 4) bytes at a time; others still byte by byte. The comparisons, and so the order, are unchanged. Checked: Wine's msvcrt `misc` tests pass. Sorting 200,000 elements made the same comparisons and gave the same order, and took 18% less time with 24-byte elements and 44% less with 64-byte ones. In Rhino 8 the sort code's share went from 13.1% to 10.6% of the main thread, and the first Technical frame from 11.6 s to 11.3 s.
+
+### Patch 27: Dialogs Drawn Whole When They Open
+- **Subsystem**: `dlls/win32u/dce.c`, `dlls/win32u/window.c`, `dlls/win32u/win32u_private.h`
+- **Reported by**: [aristocompasso](https://github.com/aristocompasso), [issue #12](https://github.com/Jabern/rhino-linux/issues/12)
+- **Problem**: Rhino 9's dialogs (Select Color) sometimes came up partly white: only the color list and the color wheel were drawn, without the background, the sliders' row, the swatches or the OK and Cancel buttons, until the pointer went over them. A new window starts with a window surface, filled with white. Once WPF's swap chain gives it a Vulkan client window, the next `SetWindowPos` makes it draw directly, and Wine copied the old surface into the window. That copy holds only what went through GDI (DXVK's partial presents: the list and the wheel), and it went over the Vulkan frame WPF had already presented, since X11 DCs draw over child windows. When WPF's first frame came before that `SetWindowPos`, the dialog stayed white where nothing changed.
+- **Solution**: the copy leaves out what the window's GL and Vulkan surfaces show on screen themselves (their client windows aren't offscreen); the old surface never held those frames.
+- **Checked**: Rhino 9 in dark mode under Mutter (headless, Xwayland), Select Color opened and closed 30 times with the same native build: 10 partly white without the patch, none with it. Options and the Layer Material dialog: 10 times each, all drawn.
 
 ---
 
