@@ -1,8 +1,8 @@
 diff --git a/configure b/configure
-index e2065ae..cefe4e6 100755
+index ff822d71..50f12931 100755
 --- a/configure
 +++ b/configure
-@@ -972,6 +972,7 @@ with_vulkan
+@@ -975,6 +975,7 @@ with_vulkan
  with_wayland
  with_xcomposite
  with_xcursor
@@ -10,7 +10,7 @@ index e2065ae..cefe4e6 100755
  with_xfixes
  with_xinerama
  with_xinput
-@@ -2703,6 +2704,7 @@ Optional Packages:
+@@ -2710,6 +2711,7 @@ Optional Packages:
    --without-wayland       do not build the Wayland driver
    --without-xcomposite    do not use the Xcomposite extension
    --without-xcursor       do not use the Xcursor extension
@@ -18,7 +18,7 @@ index e2065ae..cefe4e6 100755
    --without-xfixes        do not use Xfixes for clipboard change notifications
    --without-xinerama      do not use Xinerama (legacy multi-monitor support)
    --without-xinput        do not use the Xinput extension
-@@ -4590,6 +4592,13 @@ then :
+@@ -4601,6 +4603,13 @@ then :
  fi
  
  
@@ -32,7 +32,7 @@ index e2065ae..cefe4e6 100755
  # Check whether --with-xfixes was given.
  if test ${with_xfixes+y}
  then :
-@@ -15516,6 +15525,86 @@ then :
+@@ -15680,6 +15689,86 @@ then :
  This is an error since --with-xinput was requested." "$LINENO" 5 ;;
  esac
  
@@ -120,7 +120,7 @@ index e2065ae..cefe4e6 100755
  
                  if test "x$ac_cv_lib_soname_Xi" != x
 diff --git a/configure.ac b/configure.ac
-index f1fccbd..c81f772 100644
+index 6f054530..0fdfd168 100644
 --- a/configure.ac
 +++ b/configure.ac
 @@ -66,6 +66,8 @@ AC_ARG_WITH(xcomposite,AS_HELP_STRING([--without-xcomposite],[do not use the Xco
@@ -132,7 +132,7 @@ index f1fccbd..c81f772 100644
  AC_ARG_WITH(xfixes,  AS_HELP_STRING([--without-xfixes],[do not use Xfixes for clipboard change notifications]),
              [if test "x$withval" = "xno"; then ac_cv_header_X11_extensions_Xfixes_h=no; fi])
  AC_ARG_WITH(xinerama,  AS_HELP_STRING([--without-xinerama],[do not use Xinerama (legacy multi-monitor support)]),
-@@ -1307,6 +1309,13 @@ then
+@@ -1321,6 +1323,13 @@ then
          WINE_NOTICE_WITH(xinput,[test "x$ac_cv_lib_soname_Xi" = "x"],
                           [libxi ${notice_platform}development files not found, the Xinput extension won't be supported.])
  
@@ -147,10 +147,10 @@ index f1fccbd..c81f772 100644
          if test "x$ac_cv_lib_soname_Xi" != x
          then
 diff --git a/dlls/win32u/dce.c b/dlls/win32u/dce.c
-index 67d3dc8..abef61c 100644
+index 0aa02b3c..52e505ca 100644
 --- a/dlls/win32u/dce.c
 +++ b/dlls/win32u/dce.c
-@@ -1256,6 +1256,15 @@ static INT release_dc( HWND hwnd, HDC hdc, BOOL end_paint )
+@@ -1275,6 +1275,15 @@ static INT release_dc( HWND hwnd, HDC hdc, BOOL end_paint )
      return ret;
  }
  
@@ -166,7 +166,7 @@ index 67d3dc8..abef61c 100644
  /***********************************************************************
   *           NtUserGetDCEx (win32u.@)
   */
-@@ -1390,8 +1399,9 @@ HDC WINAPI NtUserGetDCEx( HWND hwnd, HRGN clip_rgn, DWORD flags )
+@@ -1409,8 +1418,9 @@ HDC WINAPI NtUserGetDCEx( HWND hwnd, HRGN clip_rgn, DWORD flags )
      dce->hwnd = hwnd;
      dce->flags = (dce->flags & ~user_flags) | (flags & user_flags);
  
@@ -179,10 +179,10 @@ index 67d3dc8..abef61c 100644
      if (set_dce_flags( dce->hdc, DCHF_VALIDATEVISRGN )) update_vis_rgn = TRUE;  /* DC was dirty */
  
 diff --git a/dlls/win32u/vulkan.c b/dlls/win32u/vulkan.c
-index 3265d74..c4e37a8 100644
+index a71436c6..59b50651 100644
 --- a/dlls/win32u/vulkan.c
 +++ b/dlls/win32u/vulkan.c
-@@ -2043,6 +2043,8 @@ static VkResult win32u_vkQueuePresentKHR( VkQueue client_queue, const VkPresentI
+@@ -2078,6 +2078,8 @@ static VkResult win32u_vkQueuePresentKHR( VkQueue client_queue, const VkPresentI
          struct swapchain *swapchain = swapchain_from_handle( client_swapchains[i] );
          struct surface *surface = swapchain->surface;
          client_surface_update( surface->client );
@@ -192,10 +192,10 @@ index 3265d74..c4e37a8 100644
  
      res = device->p_vkQueuePresentKHR( queue->host.queue, present_info );
 diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
-index 03ce398..796bce9 100644
+index 557b8b97..4ac3816f 100644
 --- a/dlls/win32u/window.c
 +++ b/dlls/win32u/window.c
-@@ -173,6 +173,44 @@ static NTSTATUS get_shared_window( HANDLE handle, struct object_lock *lock, cons
+@@ -171,6 +171,44 @@ static NTSTATUS get_shared_window( HANDLE handle, struct object_lock *lock, cons
      return STATUS_SUCCESS;
  }
  
@@ -240,7 +240,7 @@ index 03ce398..796bce9 100644
  struct obj_locator get_window_class_locator( HWND hwnd )
  {
      struct object_lock lock = OBJECT_LOCK_INIT;
-@@ -462,6 +500,29 @@ BOOL client_surface_set_color_space( struct client_surface *surface, VkColorSpac
+@@ -460,6 +498,29 @@ BOOL client_surface_set_color_space( struct client_surface *surface, VkColorSpac
      return ret;
  }
  
@@ -270,7 +270,7 @@ index 03ce398..796bce9 100644
  BOOL client_surface_get_size( struct client_surface *surface, SIZE *virtual_size, SIZE *monitor_size )
  {
      BOOL updated;
-@@ -491,6 +552,7 @@ void use_window_client_surface( struct client_surface *surface, BOOL use )
+@@ -496,6 +557,7 @@ void use_window_client_surface( struct client_surface *surface, BOOL use )
      else if (use)
      {
          /* surface wasn't used, it shouldn't be in any list */
@@ -278,7 +278,7 @@ index 03ce398..796bce9 100644
          list_add_tail( &client_surfaces, &surface->entry );
          client_surface_update_locked( surface );
      }
-@@ -498,6 +560,7 @@ void use_window_client_surface( struct client_surface *surface, BOOL use )
+@@ -503,6 +565,7 @@ void use_window_client_surface( struct client_surface *surface, BOOL use )
      {
          list_remove( &surface->entry ); /* remove it from client_surfaces, if it was used */
          list_add_head( &unused_surfaces, &surface->entry ); /* add it to the head, so we discard older ones */
@@ -286,7 +286,7 @@ index 03ce398..796bce9 100644
          client_surface_add_ref( surface );
      }
  
-@@ -683,18 +746,12 @@ HWND get_parent( HWND hwnd )
+@@ -687,18 +750,12 @@ HWND get_parent( HWND hwnd )
      if (win == WND_OTHER_PROCESS)
      {
          DWORD style = get_window_long( hwnd, GWL_STYLE );
@@ -310,7 +310,7 @@ index 03ce398..796bce9 100644
          }
      }
      else
-@@ -706,6 +763,8 @@ HWND get_parent( HWND hwnd )
+@@ -710,6 +767,8 @@ HWND get_parent( HWND hwnd )
      return retval;
  }
  
@@ -319,15 +319,15 @@ index 03ce398..796bce9 100644
  /*****************************************************************
   *           NtUserSetParent (win32u.@)
   */
-@@ -792,6 +851,7 @@ HWND WINAPI NtUserSetParent( HWND hwnd, HWND parent )
-     {
+@@ -797,6 +856,7 @@ HWND WINAPI NtUserSetParent( HWND hwnd, HWND parent )
+         invalidate_opengl_swapchains( old_toplevel, full_handle );
          if (new_toplevel) update_window_state( new_toplevel );
          if (old_toplevel) update_window_state( old_toplevel );
 +        update_other_process_descendants( full_handle );
      }
  
      winpos.hwnd = hwnd;
-@@ -855,35 +915,32 @@ HWND get_window_relative( HWND hwnd, UINT rel )
+@@ -860,35 +920,32 @@ HWND get_window_relative( HWND hwnd, UINT rel )
          /* else fall through to server call */
      }
  
@@ -385,7 +385,7 @@ index 03ce398..796bce9 100644
      return retval;
  }
  
-@@ -987,7 +1044,7 @@ HWND *list_window_children( HWND hwnd )
+@@ -992,7 +1049,7 @@ HWND *list_window_children( HWND hwnd )
   */
  HWND WINAPI NtUserGetAncestor( HWND hwnd, UINT type )
  {
@@ -394,7 +394,7 @@ index 03ce398..796bce9 100644
      WND *win;
  
      switch(type)
-@@ -1004,29 +1061,30 @@ HWND WINAPI NtUserGetAncestor( HWND hwnd, UINT type )
+@@ -1009,29 +1066,30 @@ HWND WINAPI NtUserGetAncestor( HWND hwnd, UINT type )
              ret = win->parent;
              release_win_ptr( win );
          }
@@ -439,7 +439,7 @@ index 03ce398..796bce9 100644
  
      case GA_ROOTOWNER:
          if (is_desktop_window( hwnd )) return 0;
-@@ -2098,13 +2156,49 @@ static NTSTATUS get_window_region( HWND hwnd, BOOL surface, HRGN *region, RECT *
+@@ -2117,13 +2175,49 @@ static NTSTATUS get_window_region( HWND hwnd, BOOL surface, HRGN *region, RECT *
      return status;
  }
  
@@ -452,7 +452,7 @@ index 03ce398..796bce9 100644
 + */
 +static HRGN get_ancestors_clip( HWND hwnd )
 +{
-+    struct ratio dpi = get_dpi_for_window( hwnd );
++    UINT dpi = get_dpi_for_window( hwnd );
 +    HWND parent = hwnd, desktop = get_desktop_window();
 +    struct window_rects rects;
 +    POINT offset = {0, 0};
@@ -490,7 +490,7 @@ index 03ce398..796bce9 100644
      RECT visible;
  
      if (!win || win == WND_DESKTOP || win == WND_OTHER_PROCESS) return;
-@@ -2118,6 +2212,15 @@ static void update_surface_region( HWND hwnd )
+@@ -2137,6 +2231,15 @@ static void update_surface_region( HWND hwnd )
          if (win->dwExStyle & WS_EX_LAYOUTRTL) NtUserMirrorRgn( hwnd, shape );
          NtGdiDeleteObjectApp( region );
      }
@@ -506,7 +506,7 @@ index 03ce398..796bce9 100644
      window_surface_set_shape( win->surface, shape );
  
      if (get_window_region( hwnd, TRUE, &region, &visible )) goto done;
-@@ -2243,7 +2346,9 @@ static struct window_surface *get_window_surface( HWND hwnd, UINT swp_flags, BOO
+@@ -2262,7 +2365,9 @@ static struct window_surface *get_window_surface( HWND hwnd, UINT swp_flags, BOO
      else monitor_rects = map_window_rects_virt_to_raw( *rects, get_thread_dpi() );
  
      if (!user_driver->pWindowPosChanging( hwnd, swp_flags, shaped, &monitor_rects )) needs_surface = FALSE;
@@ -517,7 +517,7 @@ index 03ce398..796bce9 100644
      else if (swp_flags & SWP_HIDEWINDOW) needs_surface = FALSE;
      else if (swp_flags & SWP_SHOWWINDOW) needs_surface = TRUE;
      else needs_surface = !!(style & WS_VISIBLE);
-@@ -2401,6 +2506,12 @@ static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, stru
+@@ -2420,6 +2525,12 @@ static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, stru
      if (ret)
      {
          update_surface_region( surface_win );
@@ -530,7 +530,7 @@ index 03ce398..796bce9 100644
          if (((swp_flags & SWP_AGG_NOPOSCHANGE) != SWP_AGG_NOPOSCHANGE) ||
              (swp_flags & (SWP_HIDEWINDOW | SWP_SHOWWINDOW | SWP_STATECHANGED | SWP_FRAMECHANGED)))
              invalidate_dce( win, &old_rects.window );
-@@ -2433,6 +2544,14 @@ static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, stru
+@@ -2452,6 +2563,14 @@ static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, stru
  
      release_win_ptr( win );
  
@@ -545,9 +545,9 @@ index 03ce398..796bce9 100644
      if (ret)
      {
          TRACE( "win %p surface %p -> %p\n", hwnd, old_surface, new_surface );
-@@ -2499,6 +2618,17 @@ static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, stru
-         user_driver->pWindowPosChanged( hwnd, insert_after, owner_hint, swp_flags, &monitor_rects,
-                                         get_driver_window_surface( new_surface, raw_dpi ) );
+@@ -2526,6 +2645,17 @@ static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, stru
+                                         get_driver_window_surface( new_surface, scale ) );
+         invalidate_opengl_swapchains( toplevel, hwnd );
          update_client_surfaces( toplevel );
 +
 +        /* the client area of a child moved in its parent, or the client area changed
@@ -563,7 +563,7 @@ index 03ce398..796bce9 100644
      }
  
      return ret;
-@@ -4942,6 +5072,37 @@ UINT WINAPI NtUserArrangeIconicWindows( HWND parent )
+@@ -4965,6 +5095,37 @@ UINT WINAPI NtUserArrangeIconicWindows( HWND parent )
   *
   * Trigger an update of the window's driver state and surface.
   */
@@ -601,7 +601,7 @@ index 03ce398..796bce9 100644
  void update_window_state( HWND hwnd )
  {
      static const UINT swp_flags = SWP_NOSIZE | SWP_NOMOVE | SWP_NOCLIENTSIZE | SWP_NOCLIENTMOVE |
-@@ -4963,7 +5124,23 @@ void update_window_state( HWND hwnd )
+@@ -4986,7 +5147,23 @@ void update_window_state( HWND hwnd )
  
      surface = get_window_surface( hwnd, swp_flags, FALSE, &new_rects, &surface_rect );
      apply_window_pos( hwnd, 0, swp_flags, surface, &new_rects, valid_rects );
@@ -626,7 +626,7 @@ index 03ce398..796bce9 100644
      set_thread_dpi_awareness_context( context );
  }
 diff --git a/dlls/winex11.drv/bitblt.c b/dlls/winex11.drv/bitblt.c
-index 1f91040..2303f74 100644
+index 1f910400..2303f748 100644
 --- a/dlls/winex11.drv/bitblt.c
 +++ b/dlls/winex11.drv/bitblt.c
 @@ -819,6 +819,7 @@ BOOL X11DRV_StretchBlt( PHYSDEV dst_dev, struct bitblt_coords *dst,
@@ -691,10 +691,10 @@ index 1f91040..2303f74 100644
      {
          data->layered = TRUE;
 diff --git a/dlls/winex11.drv/event.c b/dlls/winex11.drv/event.c
-index 884814b..4346f33 100644
+index bac8b4a4..07de5ab3 100644
 --- a/dlls/winex11.drv/event.c
 +++ b/dlls/winex11.drv/event.c
-@@ -879,6 +879,10 @@ static BOOL X11DRV_Expose( HWND hwnd, XEvent *xev )
+@@ -880,6 +880,10 @@ static BOOL X11DRV_Expose( HWND hwnd, XEvent *xev )
      release_win_data( data );
  
      NtUserExposeWindowSurface( hwnd, flags, &rect );
@@ -705,7 +705,7 @@ index 884814b..4346f33 100644
      return TRUE;
  }
  
-@@ -918,6 +922,7 @@ static BOOL X11DRV_UnmapNotify( HWND hwnd, XEvent *event )
+@@ -919,6 +923,7 @@ static BOOL X11DRV_UnmapNotify( HWND hwnd, XEvent *event )
      struct x11drv_win_data *data;
  
      if (!(data = get_win_data( hwnd ))) return FALSE;
@@ -714,7 +714,7 @@ index 884814b..4346f33 100644
      {
          WARN( "window %p/%lx unexpectedly unmapped, assuming reparenting\n", data->hwnd, data->whole_window );
 diff --git a/dlls/winex11.drv/init.c b/dlls/winex11.drv/init.c
-index cf032cb..a4571f7 100644
+index 60392022..316400e6 100644
 --- a/dlls/winex11.drv/init.c
 +++ b/dlls/winex11.drv/init.c
 @@ -27,6 +27,7 @@
@@ -1015,7 +1015,7 @@ index cf032cb..a4571f7 100644
 +                       surface->changes.width, surface->changes.height, 0, 0 );
 +            XFreeGC( gdi_display, gc );
 +        }
-     }
++    }
 +
 +    if (last_frame)
 +    {
@@ -1025,7 +1025,7 @@ index cf032cb..a4571f7 100644
 +                   surface->changes.width, surface->changes.height, 0, 0 );
 +        XFreeGC( gdi_display, gc );
 +        XFreePixmap( gdi_display, last_frame );
-+    }
+     }
 +
 +    if (whole_window) XSetWindowBackground( gdi_display, whole_window, 0 );
  }
@@ -1139,7 +1139,7 @@ index cf032cb..a4571f7 100644
  
 @@ -401,9 +686,20 @@ static void X11DRV_client_surface_present( struct client_surface *client, HDC hd
          set_dc_drawable( surface->hdc_dst, window, &rect_dst, IncludeInferiors );
-     if (region) NtGdiExtSelectClipRgn( surface->hdc_dst, region, RGN_COPY );
+     NtGdiExtSelectClipRgn( surface->hdc_dst, region, RGN_COPY );
  
 +    from_last_frame = surface->show_last_frame && surface->last_frame;
 +    if (from_last_frame)
@@ -1203,7 +1203,7 @@ index cf032cb..a4571f7 100644
                      physDev->gc = XCreateGC( gdi_display, physDev->drawable, 0, NULL );
                      XSetGraphicsExposures( gdi_display, physDev->gc, False );
 diff --git a/dlls/winex11.drv/mouse.c b/dlls/winex11.drv/mouse.c
-index cb79ed5..c6b2a90 100644
+index cb79ed55..c6b2a900 100644
 --- a/dlls/winex11.drv/mouse.c
 +++ b/dlls/winex11.drv/mouse.c
 @@ -1413,6 +1413,7 @@ void X11DRV_DestroyCursorIcon( HCURSOR handle )
@@ -1223,10 +1223,10 @@ index cb79ed5..c6b2a90 100644
      if (clipping_cursor) set_window_cursor( x11drv_thread_data()->clip_window, handle );
  }
 diff --git a/dlls/winex11.drv/opengl.c b/dlls/winex11.drv/opengl.c
-index 8b9f6b0..c748f22 100644
+index 697bd5a6..bb09f563 100644
 --- a/dlls/winex11.drv/opengl.c
 +++ b/dlls/winex11.drv/opengl.c
-@@ -1196,6 +1196,9 @@ static void x11drv_surface_flush( struct opengl_drawable *base, UINT flags )
+@@ -1215,6 +1215,9 @@ static void x11drv_surface_flush( struct opengl_drawable *base, UINT flags )
      if (flags & GL_FLUSH_INTERVAL) set_swap_interval( gl, base->interval );
      if (!(flags & GL_FLUSH_PRESENT)) return;
  
@@ -1236,7 +1236,7 @@ index 8b9f6b0..c748f22 100644
      if (InterlockedCompareExchange( &base->client->offscreen, 0, 0 ))
      {
          if (!(flags & GL_FLUSH_FINISHED)) funcs->p_glFinish();
-@@ -1446,6 +1449,9 @@ static BOOL x11drv_surface_swap( struct opengl_drawable *base )
+@@ -1448,6 +1451,9 @@ static BOOL x11drv_surface_swap( struct opengl_drawable *base )
  
      TRACE( "drawable %s\n", debugstr_opengl_drawable( base ) );
  
@@ -1246,7 +1246,7 @@ index 8b9f6b0..c748f22 100644
      if (!(offscreen = InterlockedCompareExchange( &base->client->offscreen, 0, 0 )) ||
          !ctx || !pglXSwapBuffersMscOML) pglXSwapBuffers( gdi_display, gl->drawable );
      else
-@@ -1473,6 +1479,9 @@ static void x11drv_egl_surface_flush( struct opengl_drawable *base, UINT flags )
+@@ -1475,6 +1481,9 @@ static void x11drv_egl_surface_flush( struct opengl_drawable *base, UINT flags )
      if (flags & GL_FLUSH_INTERVAL) funcs->p_eglSwapInterval( egl->display, abs( base->interval ) );
      if (!(flags & GL_FLUSH_PRESENT)) return;
  
@@ -1256,7 +1256,7 @@ index 8b9f6b0..c748f22 100644
      if (InterlockedCompareExchange( &base->client->offscreen, 0, 0 ))
      {
          if (!(flags & GL_FLUSH_FINISHED)) funcs->p_glFinish();
-@@ -1488,6 +1497,9 @@ static BOOL x11drv_egl_surface_swap( struct opengl_drawable *base )
+@@ -1490,6 +1499,9 @@ static BOOL x11drv_egl_surface_swap( struct opengl_drawable *base )
  
      TRACE( "%s\n", debugstr_opengl_drawable( base ) );
  
@@ -1267,10 +1267,10 @@ index 8b9f6b0..c748f22 100644
  
      if (InterlockedCompareExchange( &base->client->offscreen, 0, 0 ))
 diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
-index d7df0a8..bec2771 100644
+index 1411401d..bd9fa684 100644
 --- a/dlls/winex11.drv/window.c
 +++ b/dlls/winex11.drv/window.c
-@@ -1402,6 +1402,9 @@ static void window_set_net_wm_state( struct x11drv_win_data *data, UINT new_stat
+@@ -1424,6 +1424,9 @@ void window_clear_padding( struct x11drv_win_data *data )
      }
  }
  
@@ -1280,7 +1280,7 @@ index d7df0a8..bec2771 100644
  static void window_set_config( struct x11drv_win_data *data, RECT rect, BOOL above )
  {
      const RECT *old_rect = &data->pending_state.rect;
-@@ -1447,6 +1450,14 @@ static void window_set_config( struct x11drv_win_data *data, RECT rect, BOOL abo
+@@ -1469,6 +1472,14 @@ static void window_set_config( struct x11drv_win_data *data, RECT rect, BOOL abo
      if (old_rect->left != new_rect->left || old_rect->top != new_rect->top)
      {
          POINT pt = virtual_screen_to_root( new_rect->left, new_rect->top );
@@ -1295,7 +1295,7 @@ index d7df0a8..bec2771 100644
          changes.x = pt.x;
          changes.y = pt.y;
          mask |= CWX | CWY;
-@@ -2286,6 +2297,52 @@ Window get_dummy_parent(void)
+@@ -2310,6 +2321,52 @@ Window get_dummy_parent(void)
      return dummy_parent;
  }
  
@@ -1348,7 +1348,7 @@ index d7df0a8..bec2771 100644
  static void client_window_events_enable( struct x11drv_win_data *data, Window client_window )
  {
      XSaveContext( data->display, client_window, winContext, (char *)data->hwnd );
-@@ -2303,6 +2360,19 @@ static void client_window_events_disable( struct x11drv_win_data *data, Window c
+@@ -2327,6 +2384,19 @@ static void client_window_events_disable( struct x11drv_win_data *data, Window c
  /**********************************************************************
   *		detach_client_window
   */
@@ -1368,7 +1368,7 @@ index d7df0a8..bec2771 100644
  void detach_client_window( struct x11drv_win_data *data, Window client_window )
  {
      if (data->client_window != client_window || !client_window) return;
-@@ -2312,7 +2382,7 @@ void detach_client_window( struct x11drv_win_data *data, Window client_window )
+@@ -2336,7 +2406,7 @@ void detach_client_window( struct x11drv_win_data *data, Window client_window )
      if (data->whole_window)
      {
          client_window_events_disable( data, client_window );
@@ -1377,7 +1377,7 @@ index d7df0a8..bec2771 100644
      }
  
      data->client_window = 0;
-@@ -2333,8 +2403,8 @@ void attach_client_window( struct x11drv_win_data *data, Window client_window )
+@@ -2357,8 +2427,8 @@ void attach_client_window( struct x11drv_win_data *data, Window client_window )
      if (data->whole_window)
      {
          client_window_events_enable( data, client_window );
@@ -1388,7 +1388,7 @@ index d7df0a8..bec2771 100644
      }
  
      data->client_window = client_window;
-@@ -2371,7 +2441,7 @@ Window create_client_window( HWND hwnd, RECT client_rect, const XVisualInfo *vis
+@@ -2395,7 +2465,7 @@ Window create_client_window( HWND hwnd, RECT client_rect, const XVisualInfo *vis
  {
      struct x11drv_win_data *data = get_win_data( hwnd ), dummy = {0};
      XSetWindowAttributes attr;
@@ -1397,7 +1397,7 @@ index d7df0a8..bec2771 100644
      int x, y, cx, cy;
  
      if (!data) data = &dummy; /* use a dummy window data for HWND_MESSAGE and foreign windows, to create an offscreen client window */
-@@ -2389,21 +2459,23 @@ Window create_client_window( HWND hwnd, RECT client_rect, const XVisualInfo *vis
+@@ -2413,21 +2483,23 @@ Window create_client_window( HWND hwnd, RECT client_rect, const XVisualInfo *vis
      cx = min( max( 1, client_rect.right - client_rect.left ), 65535 );
      cy = min( max( 1, client_rect.bottom - client_rect.top ), 65535 );
  
@@ -1431,7 +1431,7 @@ index d7df0a8..bec2771 100644
      }
  
      if (data != &dummy) release_win_data( data );
-@@ -2411,12 +2483,153 @@ Window create_client_window( HWND hwnd, RECT client_rect, const XVisualInfo *vis
+@@ -2435,12 +2507,152 @@ Window create_client_window( HWND hwnd, RECT client_rect, const XVisualInfo *vis
  }
  
  
@@ -1444,8 +1444,7 @@ index d7df0a8..bec2771 100644
 +    {
 +        req->handle = wine_server_user_handle( hwnd );
 +        req->relative = COORDS_SCREEN;
-+        req->dpi.num = dpi;
-+        req->dpi.den = 1;
++        req->dpi = dpi;
 +        if ((ret = !wine_server_call( req )))
 +        {
 +            if (window) *window = wine_server_get_rect( reply->window );
@@ -1586,7 +1585,7 @@ index d7df0a8..bec2771 100644
  {
      int cx, cy, mask;
      XSetWindowAttributes attr;
-@@ -2426,6 +2639,10 @@ static void create_whole_window( struct x11drv_win_data *data )
+@@ -2450,6 +2662,10 @@ static void create_whole_window( struct x11drv_win_data *data )
      DWORD layered_flags;
      HRGN win_rgn;
      POINT pos;
@@ -1597,7 +1596,7 @@ index d7df0a8..bec2771 100644
  
      if ((win_rgn = NtGdiCreateRectRgn( 0, 0, 0, 0 )) &&
          NtUserGetWindowRgnEx( data->hwnd, win_rgn, 0 ) == ERROR)
-@@ -2438,20 +2655,38 @@ static void create_whole_window( struct x11drv_win_data *data )
+@@ -2462,20 +2678,38 @@ static void create_whole_window( struct x11drv_win_data *data )
      if (data->vis.visualid != default_visual.visualid)
          data->whole_colormap = XCreateColormap( data->display, root_window, data->vis.visual, AllocNone );
  
@@ -1641,7 +1640,7 @@ index d7df0a8..bec2771 100644
      SetRect( &data->current_state.rect, pos.x, pos.y, pos.x + cx, pos.y + cy );
      data->pending_state.rect = data->current_state.rect;
      data->desired_state.rect = data->current_state.rect;
-@@ -2478,6 +2713,8 @@ static void create_whole_window( struct x11drv_win_data *data )
+@@ -2502,6 +2736,8 @@ static void create_whole_window( struct x11drv_win_data *data )
  
      XFlush( data->display );  /* make sure the window exists before we start painting to it */
  
@@ -1650,7 +1649,7 @@ index d7df0a8..bec2771 100644
  done:
      if (win_rgn) NtGdiDeleteObjectApp( win_rgn );
  }
-@@ -2500,6 +2737,10 @@ static void destroy_whole_window( struct x11drv_win_data *data, BOOL already_des
+@@ -2524,6 +2760,10 @@ static void destroy_whole_window( struct x11drv_win_data *data, BOOL already_des
      {
          if (!already_destroyed) detach_client_window( data, data->client_window );
          else if (data->client_window) client_window_events_disable( data, data->client_window );
@@ -1661,7 +1660,7 @@ index d7df0a8..bec2771 100644
          XDeleteContext( data->display, data->whole_window, winContext );
          if (!already_destroyed)
          {
-@@ -2638,6 +2879,19 @@ void X11DRV_DestroyWindow( HWND hwnd )
+@@ -2662,6 +2902,19 @@ void X11DRV_DestroyWindow( HWND hwnd )
      if (!(data = get_win_data( hwnd ))) return;
  
      destroy_whole_window( data, FALSE );
@@ -1681,7 +1680,7 @@ index d7df0a8..bec2771 100644
      if (thread_data->last_focus == hwnd) thread_data->last_focus = 0;
      if (thread_data->last_xic_hwnd == hwnd) thread_data->last_xic_hwnd = 0;
      if (data->icon_pixmap) XFreePixmap( gdi_display, data->icon_pixmap );
-@@ -2869,6 +3123,14 @@ static struct x11drv_win_data *X11DRV_create_win_data( HWND hwnd, const struct w
+@@ -2893,6 +3146,14 @@ static struct x11drv_win_data *X11DRV_create_win_data( HWND hwnd, const struct w
                 hwnd, data->whole_window, wine_dbgstr_rect( &data->rects.window ),
                 wine_dbgstr_rect( &data->rects.visible ), wine_dbgstr_rect( &data->rects.client ));
      }
@@ -1696,7 +1695,7 @@ index d7df0a8..bec2771 100644
      return data;
  }
  
-@@ -3269,6 +3531,8 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
+@@ -3300,6 +3561,8 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
      UINT ex_style = NtUserGetWindowLongW( hwnd, GWL_EXSTYLE ), new_style = NtUserGetWindowLongW( hwnd, GWL_STYLE );
      struct window_rects old_rects;
      BOOL is_managed, was_fullscreen, activate = !(swp_flags & SWP_NOACTIVATE), fullscreen = !!(swp_flags & WINE_SWP_FULLSCREEN);
@@ -1705,7 +1704,7 @@ index d7df0a8..bec2771 100644
  
      if ((is_managed = is_window_managed( hwnd, swp_flags, fullscreen ))) make_owner_managed( hwnd );
  
-@@ -3277,6 +3541,17 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
+@@ -3308,6 +3571,17 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
  
      old_rects = data->rects;
      was_fullscreen = data->is_fullscreen;
@@ -1723,7 +1722,7 @@ index d7df0a8..bec2771 100644
      if (!(new_style & WS_MINIMIZE) || is_virtual_desktop()) data->rects = *new_rects;
      data->is_fullscreen = fullscreen;
      data->is_resizable = !!(swp_flags & WINE_SWP_RESIZABLE);
-@@ -3305,6 +3580,7 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
+@@ -3336,6 +3610,7 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
      if (!data->whole_window)
      {
          release_win_data( data );
@@ -1731,7 +1730,7 @@ index d7df0a8..bec2771 100644
          return;
      }
  
-@@ -3312,6 +3588,11 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
+@@ -3343,6 +3618,11 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
      if (!(data->managed && (swp_flags & SWP_STATECHANGED) && (new_style & (WS_MINIMIZE|WS_MAXIMIZE))))
      {
          sync_window_position( data, swp_flags, &old_rects );
@@ -1743,7 +1742,7 @@ index d7df0a8..bec2771 100644
  #ifdef HAVE_LIBXSHAPE
          if (IsRectEmpty( &old_rects.window ) != IsRectEmpty( &new_rects->window ))
              sync_empty_window_shape( data, surface );
-@@ -3341,6 +3622,7 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
+@@ -3373,6 +3653,7 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
      XFlush( data->display );  /* make sure changes are done before we start painting again */
      release_win_data( data );
  
@@ -1751,7 +1750,7 @@ index d7df0a8..bec2771 100644
      if (was_fullscreen) NtUserClipCursor( NULL );
  }
  
-@@ -3488,12 +3770,18 @@ void X11DRV_SetLayeredWindowAttributes( HWND hwnd, COLORREF key, BYTE alpha, DWO
+@@ -3520,12 +3801,18 @@ void X11DRV_SetLayeredWindowAttributes( HWND hwnd, COLORREF key, BYTE alpha, DWO
  void X11DRV_UpdateLayeredWindow( HWND hwnd, BYTE alpha, UINT flags )
  {
      struct x11drv_win_data *data;
@@ -1771,7 +1770,7 @@ index d7df0a8..bec2771 100644
      }
  
 diff --git a/dlls/winex11.drv/x11drv.h b/dlls/winex11.drv/x11drv.h
-index 22462df..db79d38 100644
+index b1d058f6..092ee751 100644
 --- a/dlls/winex11.drv/x11drv.h
 +++ b/dlls/winex11.drv/x11drv.h
 @@ -374,6 +374,14 @@ struct x11drv_client_surface
@@ -1801,7 +1800,7 @@ index 22462df..db79d38 100644
      XIC         xic;            /* X input context */
      UINT        managed : 1;    /* is window managed? */
      UINT        embedded : 1;   /* is window an XEMBED client? */
-@@ -743,9 +754,11 @@ extern void window_set_user_time( struct x11drv_win_data *data, Time time, BOOL
+@@ -744,9 +755,11 @@ extern void window_clear_padding( struct x11drv_win_data *data );
  extern UINT get_window_net_wm_state( Display *display, Window window );
  extern void make_window_embedded( struct x11drv_win_data *data );
  extern Window create_client_window( HWND hwnd, RECT client_rect, const XVisualInfo *visual, Colormap colormap );
@@ -1814,7 +1813,7 @@ index 22462df..db79d38 100644
  extern void change_systray_owner( Display *display, Window systray_window );
  extern BOOL update_clipboard( HWND hwnd );
 diff --git a/dlls/winex11.drv/xrender.c b/dlls/winex11.drv/xrender.c
-index dd3f596..206f7ca 100644
+index 18d2dffb..65c4ebb8 100644
 --- a/dlls/winex11.drv/xrender.c
 +++ b/dlls/winex11.drv/xrender.c
 @@ -480,8 +480,38 @@ static void update_xrender_clipping( struct xrender_physdev *dev, HRGN rgn )
@@ -1890,7 +1889,7 @@ index dd3f596..206f7ca 100644
                  set_physdev_format( physdev, format );
              }
 diff --git a/include/config.h.in b/include/config.h.in
-index 2f8ec5b..2138a65 100644
+index 2f8ec5b6..2138a65e 100644
 --- a/include/config.h.in
 +++ b/include/config.h.in
 @@ -783,6 +783,9 @@
@@ -1904,10 +1903,10 @@ index 2f8ec5b..2138a65 100644
  #undef SONAME_LIBXEXT
  
 diff --git a/include/wine/gdi_driver.h b/include/wine/gdi_driver.h
-index 4d7d71c..84b5c3e 100644
+index 03280b6d..731bb210 100644
 --- a/include/wine/gdi_driver.h
 +++ b/include/wine/gdi_driver.h
-@@ -275,12 +275,15 @@ struct client_surface
+@@ -283,12 +283,15 @@ struct client_surface
      RECT                               virtual_rect;   /* virtual size and position in the toplevel ancestor, relative to its visible rect */
      RECT                               monitor_rect;   /* raw physical size and position in the toplevel ancestor, relative to its visible rect */
      BOOL                               raw;            /* use the raw physical position and size for the host client surface */
@@ -1924,11 +1923,11 @@ index 4d7d71c..84b5c3e 100644
  W32KAPI void detach_client_surfaces( HWND hwnd );
  
 diff --git a/include/wine/server_protocol.h b/include/wine/server_protocol.h
-index 6635ece..397d9f5 100644
+index 68a40492..38008a7e 100644
 --- a/include/wine/server_protocol.h
 +++ b/include/wine/server_protocol.h
-@@ -1079,6 +1079,12 @@ typedef volatile struct
-     struct ratio         raw_dpi;
+@@ -1094,6 +1094,12 @@ typedef volatile struct
+     struct ratio         scale;
      data_size_t          private_size;
      data_size_t          extra_size;
 +    user_handle_t        parent;
@@ -1940,20 +1939,20 @@ index 6635ece..397d9f5 100644
      struct window_info   info;
      char                 extra[];
  } window_shm_t;
-@@ -7201,6 +7207,6 @@ union generic_reply
+@@ -7206,6 +7212,6 @@ union generic_reply
      struct alpc_create_port_reply alpc_create_port_reply;
  };
  
--#define SERVER_PROTOCOL_VERSION 964
-+#define SERVER_PROTOCOL_VERSION 965
+-#define SERVER_PROTOCOL_VERSION 993
++#define SERVER_PROTOCOL_VERSION 994
  
  #endif /* __WINE_WINE_SERVER_PROTOCOL_H */
 diff --git a/server/protocol.def b/server/protocol.def
-index 2eaaa97..6da4ebe 100644
+index 69e348b5..a7d8197b 100644
 --- a/server/protocol.def
 +++ b/server/protocol.def
-@@ -1095,6 +1095,12 @@ typedef volatile struct
-     struct ratio         raw_dpi;          /* raw DPI of the window monitor */
+@@ -1110,6 +1110,12 @@ typedef volatile struct
+     struct ratio         scale;            /* scale ratio of the window monitor */
      data_size_t          private_size;     /* length of private extra bytes range */
      data_size_t          extra_size;       /* size of the extra info */
 +    user_handle_t        parent;           /* parent window, 0 for the desktop */
@@ -1966,10 +1965,10 @@ index 2eaaa97..6da4ebe 100644
      char                 extra[];          /* extra bytes storage */
  } window_shm_t;
 diff --git a/server/window.c b/server/window.c
-index 3cd82b0..3527147 100644
+index 37e09b2c..12769f96 100644
 --- a/server/window.c
 +++ b/server/window.c
-@@ -216,6 +216,12 @@ static inline struct window *get_last_child( struct window *win )
+@@ -267,6 +267,12 @@ static inline struct window *get_last_child( struct window *win )
      return ptr ? LIST_ENTRY( ptr, struct window, entry ) : NULL;
  }
  
@@ -1982,8 +1981,8 @@ index 3cd82b0..3527147 100644
  /* set the PAINT_PIXEL_FORMAT_CHILD flag on all the parents */
  /* note: we never reset the flag, it's just a heuristic */
  static inline void update_pixel_format_flags( struct window *win )
-@@ -323,6 +329,50 @@ static struct ratio get_window_dpi( struct window *win )
-     return dpi;
+@@ -373,6 +379,50 @@ static unsigned int get_window_dpi( struct window *win )
+     return NTUSER_DPI_CONTEXT_GET_DPI( win->shared->dpi_context );
  }
  
 +/* publish where a window is in the tree, as get_window_tree returns it, so that
@@ -2033,15 +2032,15 @@ index 3cd82b0..3527147 100644
  /* link a window at the right place in the siblings list */
  static int link_window( struct window *win, struct window *previous )
  {
-@@ -379,6 +429,7 @@ static int link_window( struct window *win, struct window *previous )
-     }
+@@ -437,6 +487,7 @@ static int link_window( struct window *win, struct window *previous )
+     SHARED_WRITE_END;
  
      win->is_linked = 1;
 +    update_children_tree( win->parent );
      return old_prev != win->entry.prev;
  }
  
-@@ -425,11 +476,19 @@ static int set_parent_window( struct window *win, struct window *parent )
+@@ -502,16 +553,24 @@ static int set_parent_window( struct window *win, struct window *parent )
  
      if (parent)
      {
@@ -2060,17 +2059,14 @@ index 3cd82b0..3527147 100644
 +        }
  
          if (is_desktop_window( parent )) set_window_monitor_dpi( win );
-         else SHARED_WRITE_BEGIN( win->shared, window_shm_t )
-@@ -439,7 +498,7 @@ static int set_parent_window( struct window *win, struct window *parent )
-         }
-         SHARED_WRITE_END;
+         else sync_parent_monitor_dpi( win );
  
 -        if (win->paint_flags & (PAINT_HAS_PIXEL_FORMAT | PAINT_PIXEL_FORMAT_CHILD))
 +        if ((win->paint_flags & (PAINT_HAS_PIXEL_FORMAT | PAINT_PIXEL_FORMAT_CHILD)) || is_child_with_surface( win ))
              update_pixel_format_flags( win );
      }
      else  /* move it to parent unlinked list */
-@@ -448,6 +507,8 @@ static int set_parent_window( struct window *win, struct window *parent )
+@@ -520,6 +579,8 @@ static int set_parent_window( struct window *win, struct window *parent )
          list_add_head( &win->parent->unlinked, &win->entry );
          win->is_linked = 0;
          win->is_orphan = 1;
@@ -2079,7 +2075,7 @@ index 3cd82b0..3527147 100644
      }
      return 1;
  }
-@@ -711,7 +772,11 @@ static struct window *create_window( struct window *parent, struct window *owner
+@@ -778,7 +839,11 @@ static struct window *create_window( struct window *parent, struct window *owner
      attach_parent_thread( win, true );
  
      /* put it on parent unlinked list */
@@ -2092,7 +2088,7 @@ index 3cd82b0..3527147 100644
      else
      {
          list_init( &win->entry );
-@@ -1199,6 +1264,45 @@ static inline void map_win_region_to_screen( struct window *win, struct region *
+@@ -1251,6 +1316,45 @@ static inline void map_win_region_to_screen( struct window *win, struct region *
  }
  
  
@@ -2107,7 +2103,7 @@ index 3cd82b0..3527147 100644
 +    if (!clip) return NULL;
 +    LIST_FOR_EACH_ENTRY( ptr, &parent->children, struct window, entry )
 +    {
-+        if (!(ptr->style & WS_VISIBLE)) continue;
++        if (!is_visible( ptr )) continue;
 +        if (is_child_with_surface( ptr )) set_region_rect( clip, &ptr->visible_rect );
 +        else if (ptr->paint_flags & (PAINT_HAS_PIXEL_FORMAT | PAINT_PIXEL_FORMAT_CHILD))
 +            set_region_rect( clip, &ptr->client_rect );
@@ -2138,12 +2134,13 @@ index 3cd82b0..3527147 100644
  /* clip all children of a given window out of the visible region */
  static struct region *clip_children( struct window *parent, struct window *last,
                                       struct region *region, int offset_x, int offset_y )
-@@ -1211,7 +1315,28 @@ static struct region *clip_children( struct window *parent, struct window *last,
+@@ -1262,7 +1366,29 @@ static struct region *clip_children( struct window *parent, struct window *last,
+     LIST_FOR_EACH_ENTRY( ptr, &parent->children, struct window, entry )
      {
          if (ptr == last) break;
-         if (!(ptr->style & WS_VISIBLE)) continue;
--        if (ptr->ex_style & WS_EX_TRANSPARENT) continue;
-+        if (ptr->ex_style & WS_EX_TRANSPARENT)
+-        if (!is_visible( ptr ) || is_transparent( ptr )) continue;
++        if (!is_visible( ptr )) continue;
++        if (is_transparent( ptr ))
 +        {
 +            /* what's below a transparent window shows, but not where its descendants draw
 +             * with a pixel format, which is composited above, like a browser in a WPF HwndHost */
@@ -2168,7 +2165,7 @@ index 3cd82b0..3527147 100644
          set_region_rect( tmp, &ptr->visible_rect );
          if (ptr->win_region && !intersect_window_region( tmp, ptr ))
          {
-@@ -1337,7 +1462,7 @@ error:
+@@ -1388,7 +1514,7 @@ error:
  }
  
  
@@ -2177,13 +2174,14 @@ index 3cd82b0..3527147 100644
  static struct region *clip_pixel_format_children( struct window *parent, struct region *parent_clip,
                                                    struct region *region, int offset_x, int offset_y )
  {
-@@ -1349,14 +1474,21 @@ static struct region *clip_pixel_format_children( struct window *parent, struct
+@@ -1399,13 +1525,22 @@ static struct region *clip_pixel_format_children( struct window *parent, struct
+ 
      LIST_FOR_EACH_ENTRY_REV( ptr, &parent->children, struct window, entry )
      {
-         if (!(ptr->style & WS_VISIBLE)) continue;
--        if (ptr->ex_style & WS_EX_TRANSPARENT) continue;
- 
+-        if (!is_visible( ptr ) || is_transparent( ptr )) continue;
 -        /* add the visible rect */
++        if (!is_visible( ptr )) continue;
++
 +        /* add the visible rect, unless the window is transparent and lets what's below show;
 +         * what it or its children draw with a pixel format is above the parent's surface either way,
 +         * like a WPF HwndHost hosting a browser that draws with DirectComposition */
@@ -2192,7 +2190,7 @@ index 3cd82b0..3527147 100644
          offset_region( clip, offset_x, offset_y );
          if (!intersect_region( clip, clip, parent_clip )) break;
 -        if (!union_region( region, region, clip )) break;
-+        if (!(ptr->ex_style & WS_EX_TRANSPARENT) && !union_region( region, region, clip )) break;
++        if (!is_transparent( ptr ) && !union_region( region, region, clip )) break;
 +        if (is_child_with_surface( ptr ))
 +        {
 +            /* the whole window is drawn by its own surface */
@@ -2202,7 +2200,7 @@ index 3cd82b0..3527147 100644
          if (!(ptr->paint_flags & (PAINT_HAS_PIXEL_FORMAT | PAINT_PIXEL_FORMAT_CHILD))) continue;
  
          /* subtract the client rect if it uses a custom pixel format */
-@@ -2415,6 +2547,8 @@ DECL_HANDLER(set_window_owner)
+@@ -2511,6 +2646,8 @@ DECL_HANDLER(set_window_owner)
  
      reply->prev_owner = win->owner;
      reply->full_owner = win->owner = owner ? owner->handle : 0;
@@ -2211,16 +2209,16 @@ index 3cd82b0..3527147 100644
  }
  
  
-@@ -2760,7 +2894,7 @@ DECL_HANDLER(set_window_pos)
+@@ -2861,7 +2998,7 @@ DECL_HANDLER(set_window_pos)
      }
  
      win->paint_flags = (win->paint_flags & ~PAINT_CLIENT_FLAGS) | (req->paint_flags & PAINT_CLIENT_FLAGS);
 -    if (win->paint_flags & PAINT_HAS_PIXEL_FORMAT) update_pixel_format_flags( win );
 +    if ((win->paint_flags & PAINT_HAS_PIXEL_FORMAT) || is_child_with_surface( win )) update_pixel_format_flags( win );
  
-     old_style = win->style;
+     old_visible = is_visible( win );
      old_window = win->window_rect;
-@@ -3105,6 +3239,7 @@ void set_window_rect_visible( user_handle_t window, struct rectangle rect )
+@@ -3203,6 +3340,7 @@ void set_window_rect_visible( user_handle_t window, struct rectangle rect )
          {
              list_remove( &win->entry );
              list_add_before( &ptr->entry, &win->entry );

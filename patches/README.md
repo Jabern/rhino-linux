@@ -1,6 +1,6 @@
 # Wine Patches for Rhinoceros on Linux
 
-This directory contains 27 topic patches for Wine 11.20 that make **McNeel Rhinoceros** run on Linux under X11 / Xwayland: viewports, WebView2 panels, Cloud Zoo sign-in, menus and window management. Patches that fix the same feature are kept as one patch. [docs/patches.md](../docs/patches.md) explains each patch, lists the patches removed in 1.5.11 and why, and maps the old numbers (01-54) to the new ones.
+This directory contains 28 topic patches for Wine 12.0-rc1 that make **McNeel Rhinoceros** run on Linux under X11 / Xwayland: viewports, WebView2 panels, Cloud Zoo sign-in, menus and window management. Patches that fix the same feature are kept as one patch. [docs/patches.md](../docs/patches.md) explains each patch and records which patches upstream Wine has replaced.
 
 ---
 
@@ -8,12 +8,11 @@ This directory contains 27 topic patches for Wine 11.20 that make **McNeel Rhino
 
 | # | File | Component | Description |
 |---|---|---|---|
-| **01** | `01-vcomp-dynamic-init-next-i8.patch` | `vcomp` | 64-bit dynamic loop scheduling (`_vcomp_for_dynamic_init_i8`, `_vcomp_for_dynamic_next_i8`), stubs in Wine, which Rhino's `rdk.rhp` imports. |
 | **02** | `02-win32u-menu-alpha-bitmaps.patch` | `win32u` | Menu item bitmaps with an alpha channel are blended: Rhino 9's menu icons had black squares around them. |
 | **03** | `03-dcomp-dxgi-gpu-composition.patch` | `dcomp`, `dxgi`, `wined3d` | DirectComposition composed on the GPU with D3D11, up to `IDCompositionDevice3`, with windowless composition swap chains, for Edge WebView2 (Script Editor, Rhino 9's panels, Cloud Zoo sign-in). |
 | **04** | `04-msvcp-throw-cpp-error.patch` | `msvcp90` and the `msvcp*` specs | `_Throw_Cpp_error` throws `std::system_error` instead of being a stub; RhinoCore.dll and many plug-ins import it. |
 | **05** | `05-wbemprox-iwbemservices-marshal.patch` | `wbemprox` | `IWbemServices` aggregates the free-threaded marshaler: Rhino 8 marshals it to another apartment while it starts. |
-| **06** | `06-ncrypt-ecdsa-p256.patch` | `ncrypt` | `NCryptImportKey` imports ECDSA P-256 key blobs, for the Cloud Zoo sign-in. |
+| **06** | `06-ncrypt-ecdsa-p256.patch` | `ncrypt` | ECDSA P-256 keys report their signature length for Cloud Zoo sign-in. |
 | **07** | `07-x11-child-window-composition.patch` | `winex11.drv`, `win32u`, `server` | Child windows composed into their top-level window: GL/Vulkan surfaces shown once their frame has landed (XDamage), kept through resizes, minimizing and restoring, paced at the monitor's rate under Xwayland; layered child windows; child windows of other processes (WebView2) placed, clipped and updated; the window tree in shared memory. |
 | **08** | `08-gdiplus-flatten-s-curve-beziers.patch` | `gdiplus` | S-shaped Bezier curves are flattened into curves, not one straight line: Grasshopper's wires. |
 | **09** | `09-mshtml-show-html-dialog.patch` | `mshtml`, `ieframe` | `ShowHTMLDialog` and `ShowHTMLDialogEx`, for RhinoScript's `Rhino.HtmlBox`. |
@@ -35,12 +34,14 @@ This directory contains 27 topic patches for Wine 11.20 that make **McNeel Rhino
 | **25** | `25-ntdll-srw-release-without-waiters.patch` | `ntdll` | Releasing a shared SRW lock wakes nobody when no exclusive waiter is counted. |
 | **26** | `26-msvcrt-qsort-word-swap.patch` | `msvcrt` | `qsort` swaps aligned elements 8 or 4 bytes at a time instead of byte by byte, with the same comparisons and order: Rhino 8's first Technical frame takes 11.3 s instead of 11.6 s. |
 | **27** | `27-win32u-surface-switch-keeps-gl-vulkan-frames.patch` | `win32u` | When a window goes from its first surface to drawing directly, the old surface's bits are no longer copied over what its GL and Vulkan surfaces show: Rhino 9's dialogs (Select Color) no longer come up partly white until hovered. |
+| **28** | `28-opengl32-preserve-zero-shader-names.patch` | `opengl32` | Deleting shader or program name zero is a no-op, as OpenGL requires. Unknown nonzero names still produce an error. |
+| **29** | `29-vcomp-static-loop-wrap.patch` | `vcomp` | Preserve 32-bit wraparound when computing the size of static OpenMP loops. |
 
 ---
 
 ## Applying Patches
 
-To apply to an upstream Wine tree (Wine 11.20):
+To apply to an upstream Wine tree (Wine 12.0-rc1):
 
 ```bash
 cd /path/to/wine

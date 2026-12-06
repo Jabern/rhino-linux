@@ -365,7 +365,7 @@ unset PYTHONUSERBASE PYTHONPATH PYTHONHOME PYTHONSTARTUP
 
 
 # DLL overrides:
-# - vcomp140=builtin: Wine's vcomp, with the 64-bit dynamic loops Rhino's rdk.rhp uses (patch 01).
+# - vcomp140=builtin: Wine's vcomp, with the 64-bit dynamic loops Rhino's rdk.rhp uses.
 # - d3dcompiler_47=native,builtin: Required for complex HLSL shader compiling.
 export WINEDLLOVERRIDES="vcomp140=builtin;d3dcompiler_47=native,builtin;${WINEDLLOVERRIDES:-}"
 

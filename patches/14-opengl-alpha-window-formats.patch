@@ -1,16 +1,16 @@
 diff --git a/dlls/opengl32/make_opengl b/dlls/opengl32/make_opengl
-index 67b03ac..e8a6f2d 100755
+index 14efd49d..1d9e3395 100755
 --- a/dlls/opengl32/make_opengl
 +++ b/dlls/opengl32/make_opengl
-@@ -219,6 +219,7 @@ sub manual_unix_thunks($)
- 
+@@ -220,6 +220,7 @@ sub manual_unix_thunks($)
      return "glDrawPixels"                   if $name =~ /^glDrawPixels/;
      return "glReadPixels"                   if $name =~ /^glReadPixels/;
+     return "glReadnPixels"                  if $name =~ /^glReadnPixels/;
 +    return "glGetFramebufferAttachmentParameteriv" if $name =~ /^glGetFramebufferAttachmentParameteriv/;
      return "glGetFramebufferParameterivEXT" if $name =~ /^glGetFramebufferParameterivEXT$/;
      return "glGetFramebufferParameteriv"    if $name =~ /^glGetFramebufferParameteriv/;
  
-@@ -239,7 +240,6 @@ sub hide_default_fbo($)
+@@ -240,7 +241,6 @@ sub hide_default_fbo($)
      my $name = shift;
      return 1 if $name =~ /^glFramebufferRenderbuffer/;
      return 1 if $name =~ /^glFramebufferTexture/;
@@ -19,7 +19,7 @@ index 67b03ac..e8a6f2d 100755
  }
  
 diff --git a/dlls/opengl32/unix_thunks.c b/dlls/opengl32/unix_thunks.c
-index 820977a..5099b42 100644
+index 3e89a5f9..edb457c0 100644
 --- a/dlls/opengl32/unix_thunks.c
 +++ b/dlls/opengl32/unix_thunks.c
 @@ -9555,9 +9555,7 @@ static NTSTATUS ext_glGetFramebufferAttachmentParameteriv( void *args )
@@ -44,7 +44,7 @@ index 820977a..5099b42 100644
      return STATUS_SUCCESS;
  }
  
-@@ -48101,9 +48097,7 @@ static NTSTATUS wow64_ext_glGetFramebufferAttachmentParameteriv( void *args )
+@@ -48105,9 +48101,7 @@ static NTSTATUS wow64_ext_glGetFramebufferAttachmentParameteriv( void *args )
      TEB *teb = get_teb64( params->teb );
      const struct opengl_funcs *funcs = teb->glTable;
      if (!funcs->p_glGetFramebufferAttachmentParameteriv) return STATUS_NOT_IMPLEMENTED;
@@ -55,7 +55,7 @@ index 820977a..5099b42 100644
      return STATUS_SUCCESS;
  }
  
-@@ -48120,9 +48114,7 @@ static NTSTATUS wow64_ext_glGetFramebufferAttachmentParameterivEXT( void *args )
+@@ -48124,9 +48118,7 @@ static NTSTATUS wow64_ext_glGetFramebufferAttachmentParameterivEXT( void *args )
      TEB *teb = get_teb64( params->teb );
      const struct opengl_funcs *funcs = teb->glTable;
      if (!funcs->p_glGetFramebufferAttachmentParameterivEXT) return STATUS_NOT_IMPLEMENTED;
@@ -67,7 +67,7 @@ index 820977a..5099b42 100644
  }
  
 diff --git a/dlls/opengl32/unix_thunks.h b/dlls/opengl32/unix_thunks.h
-index 6a47fd6..64d3fd4 100644
+index faae2670..8c30788a 100644
 --- a/dlls/opengl32/unix_thunks.h
 +++ b/dlls/opengl32/unix_thunks.h
 @@ -25,6 +25,7 @@ extern GLsync wrap_glFenceSync( TEB *teb, GLenum condition, GLbitfield flags, GL
@@ -79,10 +79,10 @@ index 6a47fd6..64d3fd4 100644
  extern void wrap_glGetFramebufferParameterivEXT( TEB *teb, GLuint framebuffer, GLenum pname, GLint *params, PFN_glGetFramebufferParameterivEXT func );
  extern void wrap_glGetInteger64v( TEB *teb, GLenum pname, GLint64 *data, PFN_glGetInteger64v func );
 diff --git a/dlls/opengl32/unix_wgl.c b/dlls/opengl32/unix_wgl.c
-index 55321e1..914405e 100644
+index 142eefb8..1adda7ec 100644
 --- a/dlls/opengl32/unix_wgl.c
 +++ b/dlls/opengl32/unix_wgl.c
-@@ -1090,6 +1090,43 @@ void wrap_glGetFramebufferParameteriv( TEB *teb, GLenum target, GLenum pname, GL
+@@ -1113,6 +1113,43 @@ void wrap_glGetFramebufferParameteriv( TEB *teb, GLenum target, GLenum pname, GL
      p_glGetFramebufferParameteriv( target, pname, params );
  }
  
@@ -127,19 +127,20 @@ index 55321e1..914405e 100644
  {
      struct opengl_drawable *draw, *read;
 diff --git a/dlls/win32u/opengl.c b/dlls/win32u/opengl.c
-index 64884c7..025045c 100644
+index 873bc47b..fe7d6e42 100644
 --- a/dlls/win32u/opengl.c
 +++ b/dlls/win32u/opengl.c
-@@ -669,6 +669,8 @@ struct framebuffer_surface
+@@ -671,6 +671,9 @@ struct framebuffer_surface
      struct opengl_drawable  base;
      struct opengl_context  *root_context;
      struct opengl_drawable *target;         /* driver drawable to present to */
 +    SIZE size;                              /* size of the framebuffer objects */
 +    BOOL resize;                            /* resize them once their frame is presented */
- 
-     LONG gamma_serial;
-     GLuint program;
-@@ -969,7 +971,7 @@ static void blit_framebuffer_surface( struct opengl_drawable *drawable )
++
+     LONG                    gamma_serial;   /* serial of the last gamma ramp update */
+     GLuint                  program;        /* shader program for gamma or multisampled blits */
+     D3DKMT_HANDLE           swapchain;      /* target swapchain for cross-process rendering */
+@@ -1010,7 +1013,7 @@ static void blit_framebuffer_surface( struct opengl_drawable *drawable )
  {
      const struct opengl_funcs *funcs = &display_funcs;
      struct framebuffer_surface *surface = framebuffer_from_opengl_drawable( drawable );
@@ -147,28 +148,41 @@ index 64884c7..025045c 100644
 +    SIZE src = surface->size, dst = drawable->monitor_size;
      BOOL compat = surface->root_context == root_compat;
      float ramp_data[GAMMA_RAMP_SIZE * 4];
+     GLenum ret, draw_buffer = GL_BACK;
+@@ -1024,13 +1027,13 @@ static void blit_framebuffer_surface( struct opengl_drawable *drawable )
+         WARN( "Failed to acquire swapchain image, status %#x\n", status );
+     else
+     {
+-        D3DKMT_HANDLE image = d3dkmt_swapchain_get_image( surface->swapchain, index, &src );
++        D3DKMT_HANDLE image = d3dkmt_swapchain_get_image( surface->swapchain, index, &dst );
  
-@@ -1029,6 +1031,29 @@ static void blit_framebuffer_surface( struct opengl_drawable *drawable )
-     if (drawable->srgb) funcs->p_glDisable( GL_FRAMEBUFFER_SRGB );
+         funcs->p_glGenFramebuffers( 1, &fbo );
+         funcs->p_glBindFramebuffer( GL_DRAW_FRAMEBUFFER, fbo );
+ 
+         funcs->p_glGenTextures( 1, &tex );
+-        driver_funcs->p_texture_import( tex, image, src );
++        driver_funcs->p_texture_import( tex, image, dst );
+         funcs->p_glFramebufferTexture( GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, tex, 0 );
+ 
+         ret = funcs->p_glCheckFramebufferStatus( GL_DRAW_FRAMEBUFFER );
+@@ -1112,6 +1115,26 @@ static void blit_framebuffer_surface( struct opengl_drawable *drawable )
+     }
  }
  
 +static void framebuffer_surface_resize( struct opengl_drawable *drawable )
 +{
 +    struct framebuffer_surface *surface = framebuffer_from_opengl_drawable( drawable );
-+    struct wgl_pixel_format draw_desc = pixel_formats[drawable->format - 1], read_desc = draw_desc;
 +    SIZE size = drawable->virtual_size;
-+
-+    read_desc.samples = read_desc.sample_buffers = 0;
 +
 +    make_thread_context_current( surface->root_context, NULL );
 +
-+    TRACE( "Resizing drawable %p/%u to %s\n", drawable, drawable->read_fbo, wine_dbgstr_point( (POINT *)&size ) );
-+    resize_framebuffer( drawable, &read_desc, drawable->read_fbo, size );
++    TRACE( "Resizing drawable %p/%u to %s\n", drawable, drawable->read_fbo, debugstr_size( &size ) );
++    resize_framebuffer( drawable, drawable->read_fbo, TRUE, size );
 +
 +    if (drawable->draw_fbo != drawable->read_fbo)
 +    {
-+        TRACE( "Resizing drawable %p/%u to %s\n", drawable, drawable->draw_fbo, wine_dbgstr_point( (POINT *)&size ) );
-+        resize_framebuffer( drawable, &draw_desc, drawable->draw_fbo, size );
++        TRACE( "Resizing drawable %p/%u to %s\n", drawable, drawable->draw_fbo, debugstr_size( &size ) );
++        resize_framebuffer( drawable, drawable->draw_fbo, FALSE, size );
 +    }
 +
 +    surface->size = size;
@@ -178,9 +192,9 @@ index 64884c7..025045c 100644
  static void framebuffer_surface_flush( struct opengl_drawable *drawable, UINT flags )
  {
      struct framebuffer_surface *surface = framebuffer_from_opengl_drawable( drawable );
-@@ -1062,27 +1087,18 @@ static void framebuffer_surface_flush( struct opengl_drawable *drawable, UINT fl
-         if (!draw_desc.sample_buffers) surface->base.draw_fbo = surface->base.read_fbo;
-         else surface->base.draw_fbo = create_framebuffer( &surface->base, &draw_desc, surface->base.virtual_size );
+@@ -1142,24 +1165,18 @@ static void framebuffer_surface_flush( struct opengl_drawable *drawable, UINT fl
+         if (!desc->sample_buffers) surface->base.draw_fbo = surface->base.read_fbo;
+         else create_framebuffer( &surface->base, &surface->base.draw_fbo, surface->base.virtual_size );
          if (!surface->base.draw_fbo) ERR( "Failed to create draw framebuffer object\n" );
 +        surface->size = surface->base.virtual_size;
 +        surface->resize = FALSE;
@@ -191,20 +205,17 @@ index 64884c7..025045c 100644
 -    else if (flags & GL_FLUSH_UPDATED)
 +    else if (flags & GL_FLUSH_UPDATED || (flags & GL_FLUSH_ACTIVATE && surface->resize))
      {
--        struct wgl_pixel_format draw_desc = pixel_formats[drawable->format - 1], read_desc = draw_desc;
 -        SIZE size = drawable->virtual_size;
--
--        read_desc.samples = read_desc.sample_buffers = 0;
 -
 -        make_thread_context_current( surface->root_context, NULL );
 -
--        TRACE( "Resizing drawable %p/%u to %s\n", drawable, drawable->read_fbo, wine_dbgstr_point( (POINT *)&size ) );
--        resize_framebuffer( drawable, &read_desc, drawable->read_fbo, size );
+-        TRACE( "Resizing drawable %p/%u to %s\n", drawable, drawable->read_fbo, debugstr_size( &size ) );
+-        resize_framebuffer( drawable, drawable->read_fbo, TRUE, size );
 -
 -        if (drawable->draw_fbo != drawable->read_fbo)
 -        {
--            TRACE( "Resizing drawable %p/%u to %s\n", drawable, drawable->draw_fbo, wine_dbgstr_point( (POINT *)&size ) );
--            resize_framebuffer( drawable, &draw_desc, drawable->draw_fbo, size );
+-            TRACE( "Resizing drawable %p/%u to %s\n", drawable, drawable->draw_fbo, debugstr_size( &size ) );
+-            resize_framebuffer( drawable, drawable->draw_fbo, FALSE, size );
 -        }
 +        /* resizing discards the contents: when the size changed while the application drew its
 +         * frame, present it first, like a window drawable shows its last frame until the next */
@@ -213,23 +224,23 @@ index 64884c7..025045c 100644
      }
  
      if (surface->target)
-@@ -1097,6 +1113,7 @@ static void framebuffer_surface_flush( struct opengl_drawable *drawable, UINT fl
-             opengl_drawable_swap( surface->target );
+@@ -1180,6 +1197,7 @@ static void framebuffer_surface_flush( struct opengl_drawable *drawable, UINT fl
+             if (!surface->swapchain) opengl_drawable_swap( surface->target );
          }
      }
 +    if (flags & GL_FLUSH_PRESENT && surface->resize) framebuffer_surface_resize( drawable );
  
      make_client_context_current();
  }
-@@ -1152,6 +1169,7 @@ static BOOL framebuffer_surface_swap( struct opengl_drawable *drawable )
+@@ -1235,6 +1253,7 @@ static BOOL framebuffer_surface_swap( struct opengl_drawable *drawable )
          blit_framebuffer_surface( drawable );
-         opengl_drawable_swap( surface->target );
+         if (!surface->swapchain) opengl_drawable_swap( surface->target );
      }
 +    if (surface->resize) framebuffer_surface_resize( drawable );
  
      make_client_context_current();
  
-@@ -2173,6 +2191,15 @@ static struct opengl_drawable *get_window_unused_drawable( HWND hwnd, int format
+@@ -2390,6 +2409,15 @@ static struct opengl_drawable *get_window_unused_drawable( HWND hwnd, int format
          {
              if (!(driver_funcs->p_surface_create( client, format, &drawable )))
                  WARN( "Failed to create a drawable for window %p, format %d\n", hwnd, format );
@@ -242,14 +253,14 @@ index 64884c7..025045c 100644
 +                opengl_drawable_release( drawable );
 +                drawable = framebuffer;
 +            }
-             else if (emulate_modeset && drawable->funcs != &framebuffer_surface_funcs)
+             else if (!raw && emulate_modeset && drawable->funcs != &framebuffer_surface_funcs)
              {
                  struct opengl_drawable *framebuffer = framebuffer_surface_create( format, client, NULL, drawable );
 diff --git a/dlls/winex11.drv/opengl.c b/dlls/winex11.drv/opengl.c
-index c748f22..d36a42e 100644
+index bb09f563..f932d08d 100644
 --- a/dlls/winex11.drv/opengl.c
 +++ b/dlls/winex11.drv/opengl.c
-@@ -470,6 +470,79 @@ static EGLConfig egl_config_for_format( int format )
+@@ -469,6 +469,79 @@ static EGLConfig egl_config_for_format( int format )
      return egl->configs[(format - 1) % egl->config_count];
  }
  
@@ -329,9 +340,9 @@ index c748f22..d36a42e 100644
  static struct glx_pixel_format *glx_pixel_format_from_format( int format )
  {
      assert( format > 0 && format <= nb_pixel_formats );
-@@ -480,16 +553,9 @@ BOOL visual_from_pixel_format( int format, XVisualInfo *visual )
+@@ -479,16 +552,9 @@ BOOL visual_from_pixel_format( int format, XVisualInfo *visual )
  {
-     if (use_egl)
+     if (funcs->egl_handle)
      {
 -        EGLConfig config = egl_config_for_format( format );
 -        XVisualInfo *visuals;
@@ -349,7 +360,7 @@ index c748f22..d36a42e 100644
      }
      else
      {
-@@ -506,7 +572,7 @@ static BOOL x11drv_egl_describe_pixel_format( int format, struct wgl_pixel_forma
+@@ -505,7 +571,7 @@ static BOOL x11drv_egl_describe_pixel_format( int format, struct wgl_pixel_forma
      if (!p_egl_describe_pixel_format( format, pf )) return FALSE;
      if (!visual_from_pixel_format( format, &visual ) || visual.depth != default_visual.depth)
      {
@@ -358,7 +369,7 @@ index c748f22..d36a42e 100644
           * so that we can copy child windows on-screen using XCopyArea().
           * See x11drv_init_pixel_formats() for the same logic with GLX. */
          pf->pfd.dwFlags &= ~PFD_DRAW_TO_WINDOW;
-@@ -522,6 +588,10 @@ static BOOL x11drv_egl_surface_create( struct client_surface *client, int format
+@@ -521,6 +587,10 @@ static BOOL x11drv_egl_surface_create( struct client_surface *client, int format
      struct wgl_pixel_format desc;
      struct gl_drawable *gl;
  

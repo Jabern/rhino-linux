@@ -4,7 +4,7 @@
 # Configures a Wine prefix with:
 #  1. Native DXVK DLLs (d3d11, dxgi, d3d9, d3d10core) deployed into system32.
 #  2. AppDefaults registry overrides (DXVK for Rhino viewports, builtin DComp for WebView2).
-#  3. Critical DLL overrides (vcomp140=builtin for lock-free dynamic loop scheduling).
+#  3. Critical DLL overrides (vcomp140=builtin for 64-bit dynamic loop scheduling).
 #  4. High-performance DXVK configuration (parallel pipeline compilation, low latency).
 #  5. Windows font registry aliases and Rhino-bundled annotation fonts.
 #  6. Shared asset deployment (~/.local/share/rhino-linux).
@@ -137,7 +137,7 @@ if [ ! -d "$TARGET_PREFIX/drive_c" ]; then
     echo "[1/6] Initializing fresh 64-bit Wine prefix..."
     # The Rhino installer needs Wine Mono (.NET Framework) and uses the IE control
     # (Wine Gecko). Wine installs both silently from its cache instead of asking
-    # the user, so stage the versions this Wine release expects (11.20).
+    # the user, so stage the versions our Wine runtimes expect.
     WINE_ADDON_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/wine"
     mkdir -p "$WINE_ADDON_CACHE"
     while read -r addon sum; do

@@ -1,0 +1,19 @@
+diff --git a/dlls/vcomp/main.c b/dlls/vcomp/main.c
+index 20a3b43..842002a 100644
+--- a/dlls/vcomp/main.c
++++ b/dlls/vcomp/main.c
+@@ -1170,11 +1170,12 @@ void CDECL _vcomp_for_static_init(int first, int last, int step, int chunksize,
+         return;
+     }
+ 
++    /* Keep signed division, but wrap the difference and count as 32-bit values. */
+     if (first < last)
+-        iterations = 1 + (last - first) / step;
++        iterations = 1u + (int)((unsigned int)last - first) / step;
+     else
+     {
+-        iterations = 1 + (first - last) / step;
++        iterations = 1u + (int)((unsigned int)first - last) / step;
+         step *= -1;
+     }
+ 

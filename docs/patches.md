@@ -1,6 +1,6 @@
 # Wine Patches Reference
 
-This repository keeps 27 patches against Wine 11.20 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
+This repository keeps 28 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
 
 Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they follow up, and removed eight patches that had no effect for Rhino or worked against Windows' behavior: see [Removed in 1.5.11](#removed-in-1511) and [Old numbers](#old-numbers).
 
@@ -10,12 +10,11 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 
 | # | Patch | Subsystem | Description |
 |---|---|---|---|
-| 01 | [`01-vcomp-dynamic-init-next-i8`](../patches/01-vcomp-dynamic-init-next-i8.patch) | `vcomp` | 64-bit dynamic OpenMP loops |
 | 02 | [`02-win32u-menu-alpha-bitmaps`](../patches/02-win32u-menu-alpha-bitmaps.patch) | `win32u` | Menu icons with an alpha channel |
 | 03 | [`03-dcomp-dxgi-gpu-composition`](../patches/03-dcomp-dxgi-gpu-composition.patch) | `dcomp`, `dxgi`, `wined3d` | DirectComposition on the GPU (WebView2) |
 | 04 | [`04-msvcp-throw-cpp-error`](../patches/04-msvcp-throw-cpp-error.patch) | `msvcp90` | `_Throw_Cpp_error` |
 | 05 | [`05-wbemprox-iwbemservices-marshal`](../patches/05-wbemprox-iwbemservices-marshal.patch) | `wbemprox` | `IWbemServices` across apartments |
-| 06 | [`06-ncrypt-ecdsa-p256`](../patches/06-ncrypt-ecdsa-p256.patch) | `ncrypt` | ECDSA P-256 keys for the Cloud Zoo sign-in |
+| 06 | [`06-ncrypt-ecdsa-p256`](../patches/06-ncrypt-ecdsa-p256.patch) | `ncrypt` | ECDSA P-256 signature length for Cloud Zoo sign-in |
 | 07 | [`07-x11-child-window-composition`](../patches/07-x11-child-window-composition.patch) | `winex11.drv`, `win32u`, `server` | Child windows composed into their top-level window |
 | 08 | [`08-gdiplus-flatten-s-curve-beziers`](../patches/08-gdiplus-flatten-s-curve-beziers.patch) | `gdiplus` | Curved Grasshopper wires |
 | 09 | [`09-mshtml-show-html-dialog`](../patches/09-mshtml-show-html-dialog.patch) | `mshtml`, `ieframe` | HTML dialogs for `Rhino.HtmlBox` |
@@ -37,15 +36,12 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 | 25 | [`25-ntdll-srw-release-without-waiters`](../patches/25-ntdll-srw-release-without-waiters.patch) | `ntdll` | Releasing shared locks nobody waits for |
 | 26 | [`26-msvcrt-qsort-word-swap`](../patches/26-msvcrt-qsort-word-swap.patch) | `msvcrt` | Faster `qsort` swaps |
 | 27 | [`27-win32u-surface-switch-keeps-gl-vulkan-frames`](../patches/27-win32u-surface-switch-keeps-gl-vulkan-frames.patch) | `win32u` | Dialogs drawn whole when they open |
+| 28 | [`28-opengl32-preserve-zero-shader-names`](../patches/28-opengl32-preserve-zero-shader-names.patch) | `opengl32` | No error when deleting shader or program name zero |
+| 29 | [`29-vcomp-static-loop-wrap`](../patches/29-vcomp-static-loop-wrap.patch) | `vcomp` | 32-bit static OpenMP loop counts with extreme bounds |
 
 ---
 
 ## Patch Details
-
-### Patch 01: 64-bit Dynamic OpenMP Loops
-- **Subsystem**: `dlls/vcomp/main.c`, `vcomp.spec`, `vcomp140.spec`
-- **Problem**: `_vcomp_for_dynamic_init_i8` and `_vcomp_for_dynamic_next_i8`, which MSVC's OpenMP calls for `schedule(dynamic)` loops with 64-bit bounds, were stubs: a call raises an exception. Rhino's `rdk.rhp` (rendering) imports them, and `deploy-rhino.sh` sets `vcomp140` to builtin.
-- **Solution**: both are implemented, with 64-bit loop bounds and a sequence lock for the loop's state.
 
 ### Patch 02: Menu Icons With an Alpha Channel
 - **Subsystem**: `dlls/win32u/menu.c`
@@ -70,9 +66,8 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 
 ### Patch 06: ECDSA P-256 Keys
 - **Subsystem**: `dlls/ncrypt/main.c`
-- **Problem**: `NCryptImportKey` had no ECDSA P-256 key blobs, which the Cloud Zoo sign-in imports.
-- **Solution**: ECDSA P-256 public and private blobs are imported through bcrypt, with the algorithm, length and signature length properties.
-- **Note**: Rhino makes no NCrypt calls while it starts; 1.5.11 didn't check this again, as that needs a new sign-in.
+- **Problem**: Cloud Zoo sign-in uses ECDSA P-256 keys. Wine 12.0-rc1 can import the keys and reports their algorithm and key length, but still omits the signature length.
+- **Solution**: retain the 64-byte signature length on ECDSA P-256 key objects and use upstream Wine for import.
 
 ### Patch 07: Child Windows Composed Into Their Top-Level Window
 - **Subsystem**: `dlls/winex11.drv` (`init.c`, `window.c`, `event.c`, `bitblt.c`, `xrender.c`, `mouse.c`), `dlls/win32u` (`window.c`, `vulkan.c`, `dce.c`), `server/window.c`, `server/protocol.def`, `configure.ac` (Xdamage)
@@ -219,7 +214,25 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 - **Solution**: the copy leaves out what the window's GL and Vulkan surfaces show on screen themselves (their client windows aren't offscreen); the old surface never held those frames.
 - **Checked**: Rhino 9 in dark mode under Mutter (headless, Xwayland), Select Color opened and closed 30 times with the same native build: 10 partly white without the patch, none with it. Options and the Layer Material dialog: 10 times each, all drawn.
 
+### Patch 28: Preserve Zero When Deleting Shaders and Programs
+- **Subsystem**: `dlls/opengl32/make_opengl`, `dlls/opengl32/thunks.c`, `dlls/opengl32/tests/opengl.c`
+- **Reported in**: [issue #11](https://github.com/Jabern/rhino-linux/issues/11)
+- **Problem**: Wine's object lookup translates zero to the same invalid name it uses for unknown objects. The driver reports `GL_INVALID_VALUE`, even though OpenGL requires `glDeleteShader(0)` and `glDeleteProgram(0)` to ignore zero.
+- **Solution**: pass zero through to the driver and keep the normal lookup for all nonzero names. The regression test checks both zero and an unknown name.
+- **Checked**: the patched runtime ignores zero, reports `GL_INVALID_VALUE` for an unknown name, and still deletes valid objects in 64-bit Wine and WoW64 on Mesa llvmpipe and NVIDIA.
+
+### Patch 29: Wrap 32-bit Static OpenMP Loop Counts Explicitly
+- **Subsystem**: `dlls/vcomp/main.c`
+- **Problem**: GCC can optimize away signed wraparound when the loop spans extreme 32-bit bounds, changing the iteration count. This caused 108 failures in Wine's 32-bit `vcomp` tests on this build.
+- **Solution**: compute the difference and final increment in unsigned arithmetic, preserving signed division. Wine's `vcomp` tests pass on both architectures.
+
 ---
+
+## Replaced in Wine 12.0-rc1
+
+Wine implements the 64-bit OpenMP scheduling entry points that Rhino imports
+from `vcomp140`, so patch 01 was removed. Patch 06 now only adds the
+signature-length property that upstream's ECDSA import still omits.
 
 ## Removed in 1.5.11
 

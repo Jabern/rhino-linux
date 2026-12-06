@@ -47,6 +47,7 @@ CUSTOM_DXVK_DIR=""
 RHINO_INSTALLER=""
 RUN_RHINO=0
 WINE_INSTALL_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/wine-rhino"
+WINE_SOURCE_TAG="wine-12.0-rc1"
 WINE_RELEASE_URL="https://github.com/Jabern/rhino-linux/releases/download/v1.5.18/wine-rhino-11.20-x86_64.tar.xz"
 WINE_RELEASE_SHA256="ee9693ae06f3e5ece18a80bb1f478f698cfc8612cda40ca4a5f4da22d54138fb"
 
@@ -359,7 +360,7 @@ verify_sha256() {
 download_prebuilt_wine() {
     echo -e "\n${BOLD}${BLUE}[Step 2/4] Downloading Pre-built Patched Wine...${NC}"
     local cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/rhino-linux"
-    local tarball="$cache_dir/wine-rhino-11.20-x86_64.tar.xz"
+    local tarball="$cache_dir/${WINE_RELEASE_URL##*/}"
     local temp_tarball="$tarball.part.$$"
 
     mkdir -p "$cache_dir" "$WINE_INSTALL_DIR"
@@ -422,16 +423,19 @@ download_prebuilt_wine() {
 
 build_patched_wine() {
     echo -e "\n${BOLD}${BLUE}[Step 2/4] Building Patched Wine from Source...${NC}"
-    local src_dir="${WINE_SRC_DIR:-$REPO_DIR/wine-src}"
-    local build_dir="$REPO_DIR/build-wine"
+    local build_root="$REPO_DIR/build-wine/$WINE_SOURCE_TAG"
+    local src_dir="${WINE_SRC_DIR:-$build_root/source}"
+    local build_dir="$build_root/obj"
     local jobs
     jobs="$(nproc 2>/dev/null || echo 4)"
 
     if [ ! -d "$src_dir" ]; then
-        echo -e "Cloning Wine 11.20 repository into ${CYAN}$src_dir${NC}..."
-        git clone --depth 1 --branch wine-11.20 https://gitlab.winehq.org/wine/wine.git "$src_dir"
+        echo -e "Cloning $WINE_SOURCE_TAG into ${CYAN}$src_dir${NC}..."
+        mkdir -p "$(dirname "$src_dir")"
+        git clone --depth 1 --branch "$WINE_SOURCE_TAG" https://gitlab.winehq.org/wine/wine.git "$src_dir"
     fi
 
+    src_dir="$(cd "$src_dir" && pwd)"
     local patch_files=("$REPO_DIR"/patches/*.patch)
     echo "Applying the patch set..."
 

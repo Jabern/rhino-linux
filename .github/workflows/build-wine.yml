@@ -6,7 +6,7 @@ on:
       wine_version:
         description: 'Wine upstream git branch/tag'
         required: true
-        default: 'wine-11.20'
+        default: 'wine-12.0-rc1'
       create_release:
         description: 'Publish archive to GitHub Releases'
         required: false
@@ -15,7 +15,7 @@ on:
       release_tag:
         description: 'Release tag (if publishing)'
         required: false
-        default: 'v1.0.0-wine11.20'
+        default: 'v1.0.0-wine12.0-rc1'
   push:
     branches:
       - main
@@ -32,7 +32,7 @@ permissions:
 
 jobs:
   build-wine:
-    name: Build Wine (${{ inputs.wine_version || 'wine-11.20' }})
+    name: Build Wine (${{ inputs.wine_version || 'wine-12.0-rc1' }})
     runs-on: ubuntu-24.04
 
     steps:
@@ -46,6 +46,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential \
             ccache \
+            cabextract \
             flex \
             bison \
             gcc-mingw-w64-x86-64 \
@@ -86,9 +87,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/ccache
-          key: ccache-wine-${{ runner.os }}-${{ inputs.wine_version || 'wine-11.20' }}-${{ github.sha }}
+          key: ccache-wine-${{ runner.os }}-${{ inputs.wine_version || 'wine-12.0-rc1' }}-${{ github.sha }}
           restore-keys: |
-            ccache-wine-${{ runner.os }}-${{ inputs.wine_version || 'wine-11.20' }}-
+            ccache-wine-${{ runner.os }}-${{ inputs.wine_version || 'wine-12.0-rc1' }}-
             ccache-wine-${{ runner.os }}-
 
       - name: Configure ccache environment
@@ -98,7 +99,7 @@ jobs:
 
       - name: Clone Wine upstream
         run: |
-          WINE_VER="${{ inputs.wine_version || 'wine-11.20' }}"
+          WINE_VER="${{ inputs.wine_version || 'wine-12.0-rc1' }}"
           echo "Cloning Wine $WINE_VER..."
           git clone --depth 1 --branch "$WINE_VER" https://gitlab.winehq.org/wine/wine.git wine-src
 
@@ -234,11 +235,12 @@ jobs:
           ./bin/wine --version
           # Refuse runtimes that only start on newer CPUs: glibc will not load a binary
           # whose ISA note asks for more than baseline x86-64 (v1.1.0 asked for v4).
-          if find bin lib/wine/x86_64-unix -type f -exec readelf -n {} + 2>/dev/null | grep -E 'x86 ISA needed:.*x86-64-v[2-4]'; then
+          if grep -E 'x86 ISA needed:.*x86-64-v[2-4]' \
+            < <(find bin lib/wine/x86_64-unix -type f -exec readelf -n {} + 2>/dev/null); then
             echo "::error::Runtime requires a newer x86-64 level than baseline"; exit 1
           fi
 
-          WINE_VER="${{ inputs.wine_version || 'wine-11.20' }}"
+          WINE_VER="${{ inputs.wine_version || 'wine-12.0-rc1' }}"
           TARBALL="wine-rhino-${WINE_VER#wine-}-x86_64.tar.xz"
           echo "Packaging $TARBALL..."
           tar -cf - * | xz -9 -T0 > "$GITHUB_WORKSPACE/$TARBALL"
@@ -250,6 +252,9 @@ jobs:
 
           echo "Generated archive: $TARBALL ($(du -h "$TARBALL" | cut -f1))"
           cat "$TARBALL.sha256"
+
+      - name: Test installation and repair with the new runtime
+        run: tests/setup-test.sh "$TARBALL"
 
       - name: Upload Wine Artifacts
         uses: actions/upload-artifact@v7

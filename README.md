@@ -248,10 +248,10 @@ Then pick the GPU under **Tools › Options › Rhino Render**, in **Device sett
 ## What the patches do
 
 Stock Wine crashes, shows blank panels or misplaces windows with Rhino. This
-project keeps 27 patches for Wine 11.20 (in [`patches/`](patches)), one per
+project keeps 28 patches for Wine 12.0-rc1 (in [`patches/`](patches)), one per
 feature they fix:
 
-- **Stability and speed**: OpenMP loop scheduling, `std::system_error`, a Vulkan
+- **Stability and speed**: `std::system_error`, a Vulkan
   acquire that can't freeze Rhino, faster start (Rhino 8 ready in about 6 s
   instead of 12.6 s), Rhino 7's Technical display mode (its first frame in 54 s
   instead of 6 minutes).
@@ -276,14 +276,15 @@ feature they fix:
 
 `./install.sh --build-wine` compiles Wine with the patches instead of downloading
 it (needs `bison`, `flex`, `gcc`, `mingw-w64` and the X11 development headers).
+The currently published prebuilt runtime is still based on Wine 11.20.
 By hand:
 
 ```bash
-git clone --branch wine-11.20 https://gitlab.winehq.org/wine/wine.git ~/src/wine
+git clone --branch wine-12.0-rc1 https://gitlab.winehq.org/wine/wine.git ~/src/wine
 cd ~/src/wine
 for p in /path/to/rhino-linux/patches/*.patch; do patch -p1 < "$p"; done
 mkdir ~/src/build-wine && cd ~/src/build-wine
-../wine/configure --enable-win64 --prefix=/opt/wine-rhino --without-capi
+../wine/configure --enable-archs=i386,x86_64 --prefix=/opt/wine-rhino --without-capi
 make -j"$(nproc)" && sudo make install
 cd /path/to/rhino-linux
 ./tools/deploy-rhino.sh --prefix ~/.wine-rhino8 --wine /opt/wine-rhino/bin/wine

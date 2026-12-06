@@ -1,0 +1,76 @@
+diff --git a/dlls/opengl32/make_opengl b/dlls/opengl32/make_opengl
+index e8a6f2d..c8eab73 100755
+--- a/dlls/opengl32/make_opengl
++++ b/dlls/opengl32/make_opengl
+@@ -820,7 +820,10 @@ sub generate_win_thunk($$)
+             {
+                 if ($len eq "1")
+                 {
+-                    $map_args .= "    args.$pname = *del_context_objects( $map_type, 1, &$pname );\n";
++                    my $lookup = "*del_context_objects( $map_type, 1, &$pname )";
++                    # Zero is a valid no-op, not an unknown object name.
++                    $lookup = "$pname ? $lookup : 0" if $name eq "glDeleteShader" || $name eq "glDeleteProgram";
++                    $map_args .= "    args.$pname = $lookup;\n";
+                 }
+                 else
+                 {
+diff --git a/dlls/opengl32/tests/opengl.c b/dlls/opengl32/tests/opengl.c
+index 2f25f57..134672f 100644
+--- a/dlls/opengl32/tests/opengl.c
++++ b/dlls/opengl32/tests/opengl.c
+@@ -5127,6 +5127,25 @@ static void test_child_window( HWND hwnd, const PIXELFORMATDESCRIPTOR *pfd )
+     DestroyWindow(child);
+ }
+ 
++static void test_shader_deletion(void)
++{
++    if (!ext.glDeleteShader || !ext.glDeleteProgram)
++    {
++        skip( "OpenGL shader deletion functions not available\n" );
++        return;
++    }
++
++    check_gl_error( GL_NO_ERROR );
++    ext.glDeleteShader( 0 );
++    check_gl_error( GL_NO_ERROR );
++    ext.glDeleteProgram( 0 );
++    check_gl_error( GL_NO_ERROR );
++    ext.glDeleteShader( ~0u );
++    check_gl_error( GL_INVALID_VALUE );
++    ext.glDeleteProgram( ~0u );
++    check_gl_error( GL_INVALID_VALUE );
++}
++
+ static void test_gl_error( HDC hdc )
+ {
+     HGLRC rc, old_rc;
+@@ -6158,6 +6177,7 @@ START_TEST(opengl)
+      */
+     init_functions();
+ 
++    test_shader_deletion();
+     test_getprocaddress( hdc );
+     test_deletecontext( hwnd, hdc );
+     test_makecurrent( hdc );
+diff --git a/dlls/opengl32/thunks.c b/dlls/opengl32/thunks.c
+index 66d6281..29dad1c 100644
+--- a/dlls/opengl32/thunks.c
++++ b/dlls/opengl32/thunks.c
+@@ -6686,7 +6686,7 @@ static void WINAPI glDeleteProgram( GLuint program )
+     struct glDeleteProgram_params args = { .teb = NtCurrentTeb() };
+     NTSTATUS status;
+     TRACE( "program %d\n", program );
+-    args.program = *del_context_objects( OBJ_TYPE_SHADER, 1, &program );
++    args.program = program ? *del_context_objects( OBJ_TYPE_SHADER, 1, &program ) : 0;
+     if ((status = UNIX_CALL( glDeleteProgram, &args ))) WARN( "glDeleteProgram returned %#lx\n", status );
+     set_context_attribute( -1 /* unsupported */, NULL, 0 );
+ }
+@@ -6810,7 +6810,7 @@ static void WINAPI glDeleteShader( GLuint shader )
+     struct glDeleteShader_params args = { .teb = NtCurrentTeb() };
+     NTSTATUS status;
+     TRACE( "shader %d\n", shader );
+-    args.shader = *del_context_objects( OBJ_TYPE_SHADER, 1, &shader );
++    args.shader = shader ? *del_context_objects( OBJ_TYPE_SHADER, 1, &shader ) : 0;
+     if ((status = UNIX_CALL( glDeleteShader, &args ))) WARN( "glDeleteShader returned %#lx\n", status );
+     set_context_attribute( -1 /* unsupported */, NULL, 0 );
+ }

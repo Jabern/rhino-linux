@@ -1,5 +1,5 @@
 diff --git a/dlls/win32u/vulkan.c b/dlls/win32u/vulkan.c
-index c4e37a8..118e2bc 100644
+index 59b50651..d047890c 100644
 --- a/dlls/win32u/vulkan.c
 +++ b/dlls/win32u/vulkan.c
 @@ -26,6 +26,7 @@
@@ -10,7 +10,7 @@ index c4e37a8..118e2bc 100644
  #include <unistd.h>
  
  #include "ntstatus.h"
-@@ -1953,6 +1954,47 @@ static void win32u_vkDestroySwapchainKHR( VkDevice client_device, VkSwapchainKHR
+@@ -1988,6 +1989,47 @@ static void win32u_vkDestroySwapchainKHR( VkDevice client_device, VkSwapchainKHR
      free( swapchain );
  }
  
@@ -58,16 +58,16 @@ index c4e37a8..118e2bc 100644
  static VkResult win32u_vkAcquireNextImage2KHR( VkDevice client_device, const VkAcquireNextImageInfoKHR *acquire_info,
                                                 uint32_t *image_index )
  {
-@@ -1968,7 +2010,7 @@ static VkResult win32u_vkAcquireNextImage2KHR( VkDevice client_device, const VkA
+@@ -2003,7 +2045,7 @@ static VkResult win32u_vkAcquireNextImage2KHR( VkDevice client_device, const VkA
      acquire_info_host.swapchain = swapchain->obj.host.swapchain;
      acquire_info_host.semaphore = semaphore ? semaphore->host.semaphore : 0;
      acquire_info_host.fence = fence ? fence->host.fence : 0;
 -    res = device->p_vkAcquireNextImage2KHR( device->host.device, &acquire_info_host, image_index );
 +    res = acquire_with_stall_check( device, &acquire_info_host, 0, acquire_info->timeout, 0, 0, image_index );
  
-     if (!res && get_surface_rect( surface->hwnd, &client_rect, get_dpi_for_window( surface->hwnd ) ) &&
+     if (!res && get_surface_rect( surface->hwnd, &client_rect, FALSE ) &&
          !extents_equals( &swapchain->extents, &client_rect ))
-@@ -1992,9 +2034,9 @@ static VkResult win32u_vkAcquireNextImageKHR( VkDevice client_device, VkSwapchai
+@@ -2027,9 +2069,9 @@ static VkResult win32u_vkAcquireNextImageKHR( VkDevice client_device, VkSwapchai
      RECT client_rect;
      VkResult res;
  
@@ -78,5 +78,5 @@ index c4e37a8..118e2bc 100644
 +                                    semaphore ? semaphore->host.semaphore : 0, fence ? fence->host.fence : 0,
 +                                    image_index );
  
-     if (!res && get_surface_rect( surface->hwnd, &client_rect, get_dpi_for_window( surface->hwnd ) ) &&
+     if (!res && get_surface_rect( surface->hwnd, &client_rect, FALSE ) &&
          !extents_equals( &swapchain->extents, &client_rect ))

@@ -1,8 +1,8 @@
 diff --git a/dlls/win32u/dce.c b/dlls/win32u/dce.c
-index abef61c..641f045 100644
+index 52e505ca..6038c1f4 100644
 --- a/dlls/win32u/dce.c
 +++ b/dlls/win32u/dce.c
-@@ -1686,8 +1686,9 @@ void move_window_bits( HWND hwnd, const struct window_rects *rects, const RECT *
+@@ -1705,8 +1705,9 @@ void move_window_bits( HWND hwnd, const struct window_rects *rects, const RECT *
   *
   * Move the window bits from a previous window surface when its surface is recreated.
   */
@@ -14,7 +14,7 @@ index abef61c..641f045 100644
  {
      char buffer[FIELD_OFFSET( BITMAPINFO, bmiColors[256] )];
      BITMAPINFO *info = (BITMAPINFO *)buffer;
-@@ -1703,6 +1704,11 @@ void move_window_bits_surface( HWND hwnd, const RECT *window_rect, struct window
+@@ -1722,6 +1723,11 @@ void move_window_bits_surface( HWND hwnd, const RECT *window_rect, struct window
      OffsetRect( &src, -old_visible_rect->left, -old_visible_rect->top );
      OffsetRect( &dst, -window_rect->left, -window_rect->top );
  
@@ -27,7 +27,7 @@ index abef61c..641f045 100644
      bits = window_surface_get_color( old_surface, info );
      NtGdiSetDIBitsToDeviceInternal( hdc, dst.left, dst.top, dst.right - dst.left, dst.bottom - dst.top,
 diff --git a/dlls/win32u/win32u_private.h b/dlls/win32u/win32u_private.h
-index 2c92515..47c7768 100644
+index 5ae00478..8143f546 100644
 --- a/dlls/win32u/win32u_private.h
 +++ b/dlls/win32u/win32u_private.h
 @@ -51,8 +51,9 @@ extern struct window_surface *get_driver_window_surface( struct window_surface *
@@ -42,7 +42,7 @@ index 2c92515..47c7768 100644
  extern void register_window_surface( struct window_surface *old,
                                       struct window_surface *new );
  
-@@ -277,6 +278,7 @@ extern BOOL is_virtual_desktop(void);
+@@ -297,6 +298,7 @@ extern BOOL is_virtual_desktop(void);
  extern BOOL is_service_process(void);
  
  /* window.c */
@@ -51,10 +51,10 @@ index 2c92515..47c7768 100644
  extern BOOL client_to_screen( HWND hwnd, POINT *pt );
  extern void destroy_thread_windows(void);
 diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
-index 7e15dbd..469be67 100644
+index 67cf6fdf..00b0ae7c 100644
 --- a/dlls/win32u/window.c
 +++ b/dlls/win32u/window.c
-@@ -405,6 +405,28 @@ void detach_client_surfaces( HWND hwnd )
+@@ -403,6 +403,28 @@ void detach_client_surfaces( HWND hwnd )
      pthread_mutex_unlock( &surfaces_lock );
  }
  
@@ -82,8 +82,8 @@ index 7e15dbd..469be67 100644
 +
  static RECT get_client_surface_rects( HWND toplevel, HWND hwnd, RECT *monitor_rect )
  {
-     struct ratio dpi = get_dpi_for_window( hwnd ), raw_dpi;
-@@ -2620,7 +2642,8 @@ static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, stru
+     struct ratio scale = get_win_monitor_scale( hwnd );
+@@ -2639,7 +2661,8 @@ static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, stru
                  valid_rects = rects;
  
                  if (old_surface != new_surface)

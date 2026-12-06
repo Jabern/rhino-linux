@@ -3,17 +3,22 @@
 # user does (install.sh -y, release runtime, fresh prefix), and check the result.
 # Rhino itself is not installed; a stand-in Rhino.exe covers the "Rhino present" paths.
 #
-# Usage: tests/setup-test.sh        (needs curl, tar, xz; cabextract and mingw-w64 optional)
+# Usage: tests/setup-test.sh [wine-archive] (needs curl, tar, xz; cabextract and mingw-w64 optional)
 # Leaves nothing behind; set KEEP=1 to keep the test home for inspection.
 set -uo pipefail
 
 SOURCE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ ! -f "$1" ]; }; then
+    echo "Usage: $0 [wine-archive]" >&2
+    exit 2
+fi
 T="$(mktemp -d "${TMPDIR:-/tmp}/rhino-setup-test-XXXXXX")"
 # Work on what a fresh clone contains: no local Wine build (build-wine/ is ignored),
 # so install.sh downloads the release runtime like it does for users.
 REPO="$T/rhino-linux"
 mkdir -p "$REPO"
-git -C "$SOURCE" ls-files -z --cached --others --exclude-standard | (cd "$SOURCE" && xargs -0 cp --parents -t "$REPO")
+git -C "$SOURCE" ls-files -z --cached --others --exclude-standard -- install.sh tools tests |
+    (cd "$SOURCE" && xargs -0 cp --parents -t "$REPO") || exit 1
 FAILED=0
 pass() { echo "PASS  $*"; }
 fail() { echo "FAIL  $*"; FAILED=$((FAILED + 1)); }
@@ -24,6 +29,17 @@ trap cleanup EXIT
 # Same environment a fresh user session has, without touching the real home folder.
 in_home() { env -i PATH=/usr/bin:/bin HOME="$T" USER="${USER:-user}" TMPDIR="$T/tmp" "$@"; }
 mkdir -p "$T/tmp"
+
+# For CI builds, seed the new home's cache with the candidate archive and give
+# the fixture its checksum. The real installer still verifies and extracts it.
+if [ "$#" -eq 1 ]; then
+    release_url=$(sed -n 's/^WINE_RELEASE_URL="\(.*\)"$/\1/p' "$REPO/install.sh")
+    checksum=$(sha256sum < "$1") || exit 1
+    cache="$T/.cache/rhino-linux"
+    mkdir -p "$cache" &&
+        cp -- "$1" "$cache/${release_url##*/}" &&
+        sed -i "s/^WINE_RELEASE_SHA256=.*/WINE_RELEASE_SHA256=\"${checksum%% *}\"/" "$REPO/install.sh" || exit 1
+fi
 
 PREFIX="$T/.wine-rhino"
 RUNTIME="$T/.local/share/wine-rhino"
@@ -51,7 +67,7 @@ check "Wine runtime installed" test -x "$WINE"
 check "runtime runs on any x86-64 CPU (no ISA level above baseline)" \
     bash -c "! find '$RUNTIME/bin' '$RUNTIME/lib/wine/x86_64-unix' -type f -exec readelf -n {} + 2>/dev/null | grep -qE 'x86 ISA needed:.*x86-64-v[2-4]'"
 check "prefix has 32-bit system files (WoW64)" test -f "$PREFIX/drive_c/windows/syswow64/kernel32.dll"
-check "DXVK is the native d3d11" bash -c "! grep -qa 'Wine builtin DLL' '$PREFIX/drive_c/windows/system32/d3d11.dll'"
+check "DXVK is the native d3d11" bash -c 'test -s "$1" && ! grep -qa "Wine builtin DLL" "$1"' _ "$PREFIX/drive_c/windows/system32/d3d11.dll"
 check "Arial is installed" test -f "$PREFIX/drive_c/windows/Fonts/arial.ttf"
 check "launcher config saved" grep -q "^RHINO_WINE=\"$WINE\"" "$T/.config/rhino-linux/config"
 check "rhino-linux launcher installed" test -x "$T/.local/bin/rhino-linux"
