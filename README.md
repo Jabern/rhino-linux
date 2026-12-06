@@ -248,7 +248,7 @@ Then pick the GPU under **Tools › Options › Rhino Render**, in **Device sett
 ## What the patches do
 
 Stock Wine crashes, shows blank panels or misplaces windows with Rhino. This
-project keeps 29 patches for Wine 12.0-rc1 (in [`patches/`](patches)), one per
+project keeps 30 patches for Wine 12.0-rc1 (in [`patches/`](patches)), one per
 feature they fix:
 
 - **Stability and speed**: `std::system_error`, a Vulkan

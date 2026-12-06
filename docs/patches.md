@@ -1,6 +1,6 @@
 # Wine Patches Reference
 
-This repository keeps 29 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
+This repository keeps 30 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
 
 Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they follow up, and removed eight patches that had no effect for Rhino or worked against Windows' behavior: see [Removed in 1.5.11](#removed-in-1511) and [Old numbers](#old-numbers).
 
@@ -39,6 +39,7 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 | 28 | [`28-opengl32-ignore-sentinel-shader-names`](../patches/28-opengl32-ignore-sentinel-shader-names.patch) | `opengl32` | No error when deleting shader or program names 0 and ~0 |
 | 29 | [`29-vcomp-static-loop-wrap`](../patches/29-vcomp-static-loop-wrap.patch) | `vcomp` | 32-bit static OpenMP loop counts with extreme bounds |
 | 30 | [`30-winex11-unmanage-captionless-popups`](../patches/30-winex11-unmanage-captionless-popups.patch) | `winex11.drv` | Rhino 9's autocomplete list stays under the command line |
+| 31 | [`31-win32u-layered-window-client-surfaces`](../patches/31-win32u-layered-window-client-surfaces.patch) | `win32u` | Rhino 9's popup toolbars and tooltips aren't black |
 
 ---
 
@@ -233,6 +234,12 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 - **Problem**: Rhino 9's command-line autocomplete is a WPF window. WPF creates its windows with a caption and removes it before showing them. Wine decides at creation whether the window manager handles a window, from the styles it has then, and never takes that back. So the list was a normal managed window owned by Rhino's main window: on Niri (through xwayland-satellite) it opened as a separate floating window in the middle of the screen and took the focus.
 - **Solution**: a window that has never been mapped is checked again when it is first shown; without a caption, a thick frame or activation it goes to the X server unmanaged, as popups do. A window that is being hidden no longer becomes managed only because it was the active one; this happened after a click on the list.
 - **Checked**: Rhino 9.1 under Niri 26.04 with xwayland-satellite 0.8.3 (nested) and under Mutter: the list opens under the command line both times, without a frame or focus border; Rhino keeps the focus; an item can be picked with the pointer or with the keyboard. The floating panels and dialogs stay managed.
+
+### Patch 31: Rhino 9's Popup Toolbars and Tooltips Aren't Black
+- **Subsystem**: `dlls/win32u/window.c`
+- **Problem**: Rhino 9's popup toolbars (middle click) and tooltips are WPF windows with per-pixel alpha. WPF gives them a Direct3D device, so DXVK makes a Vulkan surface on each, but draws them with `UpdateLayeredWindow`. A window with a GL or Vulkan surface has its client area clipped out of its window surface, where the client window is meant to show; patch 07 renders the client windows of layered windows offscreen, so for these windows nothing was left. Up to Wine 11 an empty clip meant no clip; Wine 12.0-rc1 clips everything (upstream commit c9afae15), so the colors never reached the X window: the popups and tooltips were solid black.
+- **Solution**: windows drawn with `UpdateLayeredWindow` keep their whole surface; their client surfaces aren't clipped out of it. Layered windows that use `SetLayeredWindowAttributes` and other windows are clipped as before.
+- **Checked**: a test program with a D3D9Ex device on a layered window (`GetDC` on the back buffer, then `UpdateLayeredWindow`) was black on 12.0-rc1 and shows its colors and alpha with the patch, as on 11.20. Rhino 9.1 under Mutter: the middle-click popup, its cascading toolbar and the tooltips are drawn. Rhino 8's popup, not a layered window, is unchanged.
 
 ---
 

@@ -1,0 +1,25 @@
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+index cf5fbff..490f6bd 100644
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -2294,6 +2294,10 @@ static HRGN get_ancestors_clip( HWND hwnd )
+  */
+ static void update_surface_region( HWND hwnd )
+ {
++    /* UpdateLayeredWindow sets everything that the window shows on its surface: its GL and
++     * Vulkan surfaces render offscreen, so don't clip them out of it. */
++    BOOL clip_clients = !(get_window_long( hwnd, GWL_EXSTYLE ) & WS_EX_LAYERED) ||
++                        NtUserGetLayeredWindowAttributes( hwnd, NULL, NULL, NULL );
+     WND *win = get_win_ptr( hwnd );
+     HRGN region, shape = 0, clip = 0;
+     RECT visible;
+@@ -2320,7 +2324,8 @@ static void update_surface_region( HWND hwnd )
+     }
+     window_surface_set_shape( win->surface, shape );
+ 
+-    if (get_window_region( hwnd, TRUE, &region, &visible )) goto done;
++    if (!clip_clients) region = 0;
++    else if (get_window_region( hwnd, TRUE, &region, &visible )) goto done;
+     if (!region) window_surface_set_clip( win->surface, shape );
+     else
+     {
