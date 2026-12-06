@@ -1,6 +1,6 @@
 # Wine Patches Reference
 
-This repository keeps 28 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
+This repository keeps 29 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
 
 Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they follow up, and removed eight patches that had no effect for Rhino or worked against Windows' behavior: see [Removed in 1.5.11](#removed-in-1511) and [Old numbers](#old-numbers).
 
@@ -38,6 +38,7 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 | 27 | [`27-win32u-surface-switch-keeps-gl-vulkan-frames`](../patches/27-win32u-surface-switch-keeps-gl-vulkan-frames.patch) | `win32u` | Dialogs drawn whole when they open |
 | 28 | [`28-opengl32-ignore-sentinel-shader-names`](../patches/28-opengl32-ignore-sentinel-shader-names.patch) | `opengl32` | No error when deleting shader or program names 0 and ~0 |
 | 29 | [`29-vcomp-static-loop-wrap`](../patches/29-vcomp-static-loop-wrap.patch) | `vcomp` | 32-bit static OpenMP loop counts with extreme bounds |
+| 30 | [`30-winex11-unmanage-captionless-popups`](../patches/30-winex11-unmanage-captionless-popups.patch) | `winex11.drv` | Rhino 9's autocomplete list stays under the command line |
 
 ---
 
@@ -225,6 +226,13 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 - **Subsystem**: `dlls/vcomp/main.c`
 - **Problem**: GCC can optimize away signed wraparound when the loop spans extreme 32-bit bounds, changing the iteration count. This caused 108 failures in Wine's 32-bit `vcomp` tests on this build.
 - **Solution**: compute the difference and final increment in unsigned arithmetic, preserving signed division. Wine's `vcomp` tests pass on both architectures.
+
+### Patch 30: Rhino 9's Autocomplete List Stays Under the Command Line
+- **Subsystem**: `dlls/winex11.drv/window.c`, `dlls/winex11.drv/x11drv.h`
+- **Reported by**: [Vk-2208](https://github.com/Vk-2208), [issue #14](https://github.com/Jabern/rhino-linux/issues/14)
+- **Problem**: Rhino 9's command-line autocomplete is a WPF window. WPF creates its windows with a caption and removes it before showing them. Wine decides at creation whether the window manager handles a window, from the styles it has then, and never takes that back. So the list was a normal managed window owned by Rhino's main window: on Niri (through xwayland-satellite) it opened as a separate floating window in the middle of the screen and took the focus.
+- **Solution**: a window that has never been mapped is checked again when it is first shown; without a caption, a thick frame or activation it goes to the X server unmanaged, as popups do. A window that is being hidden no longer becomes managed only because it was the active one; this happened after a click on the list.
+- **Checked**: Rhino 9.1 under Niri 26.04 with xwayland-satellite 0.8.3 (nested) and under Mutter: the list opens under the command line both times, without a frame or focus border; Rhino keeps the focus; an item can be picked with the pointer or with the keyboard. The floating panels and dialogs stay managed.
 
 ---
 

@@ -248,7 +248,7 @@ Then pick the GPU under **Tools › Options › Rhino Render**, in **Device sett
 ## What the patches do
 
 Stock Wine crashes, shows blank panels or misplaces windows with Rhino. This
-project keeps 28 patches for Wine 12.0-rc1 (in [`patches/`](patches)), one per
+project keeps 29 patches for Wine 12.0-rc1 (in [`patches/`](patches)), one per
 feature they fix:
 
 - **Stability and speed**: `std::system_error`, a Vulkan
@@ -308,6 +308,7 @@ flatpak run org.flatpak.Builder --user --install --install-deps-from=flathub \
 - Thanks to [Gavin Metzler](https://github.com/gavinmetzler) for the NVIDIA antialiasing part of Patch 14 (kept after a layout) and Patch 16 (no focus stealing from the background), and for his testing and bug reports.
 - Thanks to [krolaper](https://github.com/krolaper) for the Rhino 5 raster print preview fixes in Patch 18, for Patch 28 (deleting shader names 0 and ~0) and for finding that the runtime was built without CUPS printing.
 - Thanks to [embedk](https://github.com/embedk) for the maximized viewports drawn whole in Patch 18, Patch 20 (the command history scrolls by its rows) and Patch 22 (material previews in the Libraries panel), and for finding the crash that Patch 23 fixes.
+- Thanks to [Vk-2208](https://github.com/Vk-2208) for tracking down why Rhino 9's autocomplete list opened as a second window on Niri (fixed in Patch 30).
 - Thanks to alexander_rollay for the 3Dconnexion SpaceMouse setup, and to the McNeel forum testers whose reports led to the 1.5 fixes.
 - The ring scene in the picture at the top is one of [Bella's sample scenes](https://bellarender.com/scenes/).
 
