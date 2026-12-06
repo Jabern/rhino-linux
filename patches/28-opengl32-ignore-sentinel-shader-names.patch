@@ -1,24 +1,22 @@
 diff --git a/dlls/opengl32/make_opengl b/dlls/opengl32/make_opengl
-index e8a6f2d..c8eab73 100755
+index 1d9e339..060db82 100755
 --- a/dlls/opengl32/make_opengl
 +++ b/dlls/opengl32/make_opengl
-@@ -820,7 +820,10 @@ sub generate_win_thunk($$)
+@@ -822,6 +822,9 @@ sub generate_win_thunk($$)
              {
                  if ($len eq "1")
                  {
--                    $map_args .= "    args.$pname = *del_context_objects( $map_type, 1, &$pname );\n";
-+                    my $lookup = "*del_context_objects( $map_type, 1, &$pname )";
-+                    # Zero is a valid no-op, not an unknown object name.
-+                    $lookup = "$pname ? $lookup : 0" if $name eq "glDeleteShader" || $name eq "glDeleteProgram";
-+                    $map_args .= "    args.$pname = $lookup;\n";
++                    # Zero and ~0u never name a shader or a program: skip the call, as some drivers
++                    # record an error for them that applications don't expect.
++                    $checks .= "    if (!$pname || $pname == ~0u) return;\n" if $name eq "glDeleteShader" || $name eq "glDeleteProgram";
+                     $map_args .= "    args.$pname = *del_context_objects( $map_type, 1, &$pname );\n";
                  }
                  else
-                 {
 diff --git a/dlls/opengl32/tests/opengl.c b/dlls/opengl32/tests/opengl.c
-index 2f25f57..134672f 100644
+index 4248a33..3a4e57c 100644
 --- a/dlls/opengl32/tests/opengl.c
 +++ b/dlls/opengl32/tests/opengl.c
-@@ -5127,6 +5127,25 @@ static void test_child_window( HWND hwnd, const PIXELFORMATDESCRIPTOR *pfd )
+@@ -5170,6 +5170,25 @@ static void test_child_window( HWND hwnd, const PIXELFORMATDESCRIPTOR *pfd )
      DestroyWindow(child);
  }
  
@@ -36,15 +34,15 @@ index 2f25f57..134672f 100644
 +    ext.glDeleteProgram( 0 );
 +    check_gl_error( GL_NO_ERROR );
 +    ext.glDeleteShader( ~0u );
-+    check_gl_error( GL_INVALID_VALUE );
++    check_gl_error( GL_NO_ERROR );
 +    ext.glDeleteProgram( ~0u );
-+    check_gl_error( GL_INVALID_VALUE );
++    check_gl_error( GL_NO_ERROR );
 +}
 +
  static void test_gl_error( HDC hdc )
  {
      HGLRC rc, old_rc;
-@@ -6158,6 +6177,7 @@ START_TEST(opengl)
+@@ -6209,6 +6228,7 @@ START_TEST(opengl)
       */
      init_functions();
  
@@ -53,24 +51,22 @@ index 2f25f57..134672f 100644
      test_deletecontext( hwnd, hdc );
      test_makecurrent( hdc );
 diff --git a/dlls/opengl32/thunks.c b/dlls/opengl32/thunks.c
-index 66d6281..29dad1c 100644
+index 8efe93e..d2a0124 100644
 --- a/dlls/opengl32/thunks.c
 +++ b/dlls/opengl32/thunks.c
-@@ -6686,7 +6686,7 @@ static void WINAPI glDeleteProgram( GLuint program )
+@@ -6686,6 +6686,7 @@ static void WINAPI glDeleteProgram( GLuint program )
      struct glDeleteProgram_params args = { .teb = NtCurrentTeb() };
      NTSTATUS status;
      TRACE( "program %d\n", program );
--    args.program = *del_context_objects( OBJ_TYPE_SHADER, 1, &program );
-+    args.program = program ? *del_context_objects( OBJ_TYPE_SHADER, 1, &program ) : 0;
++    if (!program || program == ~0u) return;
+     args.program = *del_context_objects( OBJ_TYPE_SHADER, 1, &program );
      if ((status = UNIX_CALL( glDeleteProgram, &args ))) WARN( "glDeleteProgram returned %#lx\n", status );
      set_context_attribute( -1 /* unsupported */, NULL, 0 );
- }
-@@ -6810,7 +6810,7 @@ static void WINAPI glDeleteShader( GLuint shader )
+@@ -6810,6 +6811,7 @@ static void WINAPI glDeleteShader( GLuint shader )
      struct glDeleteShader_params args = { .teb = NtCurrentTeb() };
      NTSTATUS status;
      TRACE( "shader %d\n", shader );
--    args.shader = *del_context_objects( OBJ_TYPE_SHADER, 1, &shader );
-+    args.shader = shader ? *del_context_objects( OBJ_TYPE_SHADER, 1, &shader ) : 0;
++    if (!shader || shader == ~0u) return;
+     args.shader = *del_context_objects( OBJ_TYPE_SHADER, 1, &shader );
      if ((status = UNIX_CALL( glDeleteShader, &args ))) WARN( "glDeleteShader returned %#lx\n", status );
      set_context_attribute( -1 /* unsupported */, NULL, 0 );
- }

@@ -34,7 +34,7 @@ This directory contains 28 topic patches for Wine 12.0-rc1 that make **McNeel Rh
 | **25** | `25-ntdll-srw-release-without-waiters.patch` | `ntdll` | Releasing a shared SRW lock wakes nobody when no exclusive waiter is counted. |
 | **26** | `26-msvcrt-qsort-word-swap.patch` | `msvcrt` | `qsort` swaps aligned elements 8 or 4 bytes at a time instead of byte by byte, with the same comparisons and order: Rhino 8's first Technical frame takes 11.3 s instead of 11.6 s. |
 | **27** | `27-win32u-surface-switch-keeps-gl-vulkan-frames.patch` | `win32u` | When a window goes from its first surface to drawing directly, the old surface's bits are no longer copied over what its GL and Vulkan surfaces show: Rhino 9's dialogs (Select Color) no longer come up partly white until hovered. |
-| **28** | `28-opengl32-preserve-zero-shader-names.patch` | `opengl32` | Deleting shader or program name zero is a no-op, as OpenGL requires. Unknown nonzero names still produce an error. |
+| **28** | `28-opengl32-ignore-sentinel-shader-names.patch` | `opengl32` | Deleting shader or program names 0 and ~0 does nothing and leaves no error, so applications that delete them unconditionally still link their programs. Other unknown names still produce an error. By krolaper. |
 | **29** | `29-vcomp-static-loop-wrap.patch` | `vcomp` | Preserve 32-bit wraparound when computing the size of static OpenMP loops. |
 
 ---

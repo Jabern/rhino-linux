@@ -36,7 +36,7 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 | 25 | [`25-ntdll-srw-release-without-waiters`](../patches/25-ntdll-srw-release-without-waiters.patch) | `ntdll` | Releasing shared locks nobody waits for |
 | 26 | [`26-msvcrt-qsort-word-swap`](../patches/26-msvcrt-qsort-word-swap.patch) | `msvcrt` | Faster `qsort` swaps |
 | 27 | [`27-win32u-surface-switch-keeps-gl-vulkan-frames`](../patches/27-win32u-surface-switch-keeps-gl-vulkan-frames.patch) | `win32u` | Dialogs drawn whole when they open |
-| 28 | [`28-opengl32-preserve-zero-shader-names`](../patches/28-opengl32-preserve-zero-shader-names.patch) | `opengl32` | No error when deleting shader or program name zero |
+| 28 | [`28-opengl32-ignore-sentinel-shader-names`](../patches/28-opengl32-ignore-sentinel-shader-names.patch) | `opengl32` | No error when deleting shader or program names 0 and ~0 |
 | 29 | [`29-vcomp-static-loop-wrap`](../patches/29-vcomp-static-loop-wrap.patch) | `vcomp` | 32-bit static OpenMP loop counts with extreme bounds |
 
 ---
@@ -214,12 +214,12 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 - **Solution**: the copy leaves out what the window's GL and Vulkan surfaces show on screen themselves (their client windows aren't offscreen); the old surface never held those frames.
 - **Checked**: Rhino 9 in dark mode under Mutter (headless, Xwayland), Select Color opened and closed 30 times with the same native build: 10 partly white without the patch, none with it. Options and the Layer Material dialog: 10 times each, all drawn.
 
-### Patch 28: Preserve Zero When Deleting Shaders and Programs
+### Patch 28: Deleting Shader and Program Names 0 and ~0
 - **Subsystem**: `dlls/opengl32/make_opengl`, `dlls/opengl32/thunks.c`, `dlls/opengl32/tests/opengl.c`
-- **Reported in**: [issue #11](https://github.com/Jabern/rhino-linux/issues/11)
-- **Problem**: Wine's object lookup translates zero to the same invalid name it uses for unknown objects. The driver reports `GL_INVALID_VALUE`, even though OpenGL requires `glDeleteShader(0)` and `glDeleteProgram(0)` to ignore zero.
-- **Solution**: pass zero through to the driver and keep the normal lookup for all nonzero names. The regression test checks both zero and an unknown name.
-- **Checked**: the patched runtime ignores zero, reports `GL_INVALID_VALUE` for an unknown name, and still deletes valid objects in 64-bit Wine and WoW64 on Mesa llvmpipe and NVIDIA.
+- **Reported by**: [krolaper](https://github.com/krolaper), [issue #11](https://github.com/Jabern/rhino-linux/issues/11), who also proposed the fix
+- **Problem**: OpenGL requires `glDeleteShader(0)` and `glDeleteProgram(0)` to do nothing, but Wine's object lookup turned zero into the name it uses for unknown objects, and the driver recorded `GL_INVALID_VALUE`. Some applications also keep `~0` (all bits set) as "no shader" and delete it unconditionally; Mesa and NVIDIA record `GL_INVALID_VALUE` for it. The error stays set until `glGetError()`, so an application that checks for errors after attaching its shaders took it as a failed build: its program was never linked and drew nothing.
+- **Solution**: `glDeleteShader` and `glDeleteProgram` return at once for the names 0 and ~0, which can never name an object. Other unknown names still reach the driver. The generator `make_opengl` makes the same change, so it survives regenerating the thunks. The test checks that neither name leaves an error.
+- **Checked**: on NVIDIA and Mesa llvmpipe, in 64-bit Wine and WoW64: 0 and ~0 leave no error, an unknown name (12345) still gives `GL_INVALID_VALUE`, and real shaders and programs are deleted.
 
 ### Patch 29: Wrap 32-bit Static OpenMP Loop Counts Explicitly
 - **Subsystem**: `dlls/vcomp/main.c`

@@ -306,7 +306,7 @@ flatpak run org.flatpak.Builder --user --install --install-deps-from=flathub \
 - [DXVK](https://github.com/doitsujin/dxvk) by Philip Rebohle and contributors runs Rhino's Direct3D, and [nvidia-libs](https://github.com/SveSop/nvidia-libs) by SveSop brings CUDA and OptiX to Rhino Render.
 - Thanks to [eqeka](https://github.com/eqeka) for testing, and for tracking down the straight Grasshopper wires (fixed in Patch 08) and the Grasshopper menu focus issue on Niri.
 - Thanks to [Gavin Metzler](https://github.com/gavinmetzler) for the NVIDIA antialiasing part of Patch 14 (kept after a layout) and Patch 16 (no focus stealing from the background), and for his testing and bug reports.
-- Thanks to [krolaper](https://github.com/krolaper) for the Rhino 5 raster print preview fixes in Patch 18 and for finding that the runtime was built without CUPS printing.
+- Thanks to [krolaper](https://github.com/krolaper) for the Rhino 5 raster print preview fixes in Patch 18, for Patch 28 (deleting shader names 0 and ~0) and for finding that the runtime was built without CUPS printing.
 - Thanks to [embedk](https://github.com/embedk) for the maximized viewports drawn whole in Patch 18, Patch 20 (the command history scrolls by its rows) and Patch 22 (material previews in the Libraries panel), and for finding the crash that Patch 23 fixes.
 - Thanks to alexander_rollay for the 3Dconnexion SpaceMouse setup, and to the McNeel forum testers whose reports led to the 1.5 fixes.
 - The ring scene in the picture at the top is one of [Bella's sample scenes](https://bellarender.com/scenes/).
