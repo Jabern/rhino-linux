@@ -223,10 +223,11 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 - **Solution**: `glDeleteShader` and `glDeleteProgram` return at once for the names 0 and ~0, which can never name an object. Other unknown names still reach the driver. The generator `make_opengl` makes the same change, so it survives regenerating the thunks. The test checks that neither name leaves an error.
 - **Checked**: on NVIDIA and Mesa llvmpipe, in 64-bit Wine and WoW64: 0 and ~0 leave no error, an unknown name (12345) still gives `GL_INVALID_VALUE`, and real shaders and programs are deleted.
 
-### Patch 29: Wrap 32-bit Static OpenMP Loop Counts Explicitly
-- **Subsystem**: `dlls/vcomp/main.c`
-- **Problem**: GCC can optimize away signed wraparound when the loop spans extreme 32-bit bounds, changing the iteration count. This caused 108 failures in Wine's 32-bit `vcomp` tests on this build.
-- **Solution**: compute the difference and final increment in unsigned arithmetic, preserving signed division. Wine's `vcomp` tests pass on both architectures.
+### Patch 29: Count 32-bit Static OpenMP Loops Without Overflow
+- **Subsystem**: `dlls/vcomp/main.c`, `dlls/vcomp/tests/vcomp.c`
+- **Problem**: when a static OpenMP loop's bounds are more than INT_MAX apart, `last - first` overflows `int`. GCC 16 assumes it doesn't and, in 32-bit builds, sign-extends the count: a loop from 0 down to INT_MIN gave each of two threads 637,261,408 chunks instead of about 8.7 million. Wine's test helper has the same overflow and GCC compiles it the same way, so the tests passed with the wrong count.
+- **Solution**: compute the difference and the division as unsigned, in `vcomp` and in the test helper; the step is always positive there. An earlier version of this patch fixed only `vcomp` and kept the signed division, so the unchanged test failed 108 times in 32-bit.
+- **Checked**: Wine's `vcomp` tests pass in 64-bit and 32-bit, and the fixed test fails 108 times against the old code. The same change is ready for upstream Wine.
 
 ### Patch 30: Rhino 9's Autocomplete List Stays Under the Command Line
 - **Subsystem**: `dlls/winex11.drv/window.c`, `dlls/winex11.drv/x11drv.h`
