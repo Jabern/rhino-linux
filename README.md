@@ -276,7 +276,6 @@ feature they fix:
 
 `./install.sh --build-wine` compiles Wine with the patches instead of downloading
 it (needs `bison`, `flex`, `gcc`, `mingw-w64` and the X11 development headers).
-The currently published prebuilt runtime is still based on Wine 11.20.
 By hand:
 
 ```bash
