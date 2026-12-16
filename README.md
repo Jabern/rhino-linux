@@ -248,13 +248,13 @@ Then pick the GPU under **Tools › Options › Rhino Render**, in **Device sett
 ## What the patches do
 
 Stock Wine crashes, shows blank panels or misplaces windows with Rhino. This
-project keeps 31 patches for Wine 12.0-rc1 (in [`patches/`](patches)), one per
+project keeps 32 patches for Wine 12.0-rc1 (in [`patches/`](patches)), one per
 feature they fix:
 
 - **Stability and speed**: `std::system_error`, a Vulkan
   acquire that can't freeze Rhino, faster start (Rhino 8 ready in about 6 s
   instead of 12.6 s), Rhino 7's Technical display mode (its first frame in 54 s
-  instead of 6 minutes).
+  instead of 6 minutes), Rhino 9 opening models stored in the prefix.
 - **Cloud Zoo, licensing and the Script Editor**: WebView2 with GPU
   DirectComposition, ECDSA sign-in keys, WMI across apartments, HTML dialogs,
   Cloud Zoo licenses for plug-ins such as VisualARQ.

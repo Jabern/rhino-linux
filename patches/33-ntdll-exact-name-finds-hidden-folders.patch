@@ -1,0 +1,16 @@
+diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+index d99a9a1..40aa038 100644
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -2145,7 +2145,10 @@ static NTSTATUS get_dir_data_entry( struct dir_data *dir_data, void *info_ptr, I
+         TRACE( "file no longer exists %s\n", debugstr_a(names->unix_name) );
+         return STATUS_SUCCESS;
+     }
+-    if (is_ignored_file( &st ))
++    /* the prefix, /dev, /proc and /sys are left out of listings, so that a search through
++     * drive Z: doesn't walk into them; a lookup of the name itself still finds them, as on
++     * Windows FindFirstFile() finds any file that exists (the shell parses paths with it) */
++    if (is_ignored_file( &st ) && (!dir_data->mask.Length || has_wildcard( &dir_data->mask )))
+     {
+         TRACE( "ignoring file %s\n", debugstr_a(names->unix_name) );
+         return STATUS_SUCCESS;
