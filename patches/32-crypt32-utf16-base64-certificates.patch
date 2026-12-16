@@ -1,0 +1,74 @@
+diff --git a/dlls/crypt32/object.c b/dlls/crypt32/object.c
+index 8a4a161..2f970cc 100644
+--- a/dlls/crypt32/object.c
++++ b/dlls/crypt32/object.c
+@@ -165,6 +165,38 @@ static BOOL CRYPT_QueryContextObject(DWORD dwObjectType, const void *pvObject,
+             else
+                 ret = FALSE;
+         }
++        if (!ret && !(blob->cbData % sizeof(WCHAR)))
++        {
++            const WCHAR *str = (const WCHAR *)blob->pbData;
++            DWORD strLen = blob->cbData / sizeof(WCHAR);
++
++            /* Try again, assuming the input string is UTF-16 base64 */
++            while (strLen && !str[strLen - 1])
++                strLen--;
++            ret = CryptStringToBinaryW(str, strLen, CRYPT_STRING_BASE64_ANY,
++             NULL, &decoded.cbData, NULL, NULL);
++            if (ret)
++            {
++                decoded.pbData = CryptMemAlloc(decoded.cbData);
++                if (decoded.pbData)
++                {
++                    ret = CryptStringToBinaryW(str, strLen,
++                     CRYPT_STRING_BASE64_ANY, decoded.pbData, &decoded.cbData,
++                     NULL, NULL);
++                    if (ret)
++                    {
++                        ret = CRYPT_QueryContextBlob(&decoded,
++                         dwExpectedContentTypeFlags, store, pdwContentType,
++                         ppvContext);
++                        if (ret)
++                            formatType = CERT_QUERY_FORMAT_BASE64_ENCODED;
++                    }
++                    CryptMemFree(decoded.pbData);
++                }
++                else
++                    ret = FALSE;
++            }
++        }
+     }
+     if (ret)
+     {
+diff --git a/dlls/crypt32/tests/object.c b/dlls/crypt32/tests/object.c
+index 22936d3..118fcb5 100644
+--- a/dlls/crypt32/tests/object.c
++++ b/dlls/crypt32/tests/object.c
+@@ -43,7 +43,7 @@ static char bigCertBase64[] =
+ "MDBaGA8xNjAxMDEwMTAwMDAwMFowFTETMBEGA1UEAxMKSnVhbiBMYW5nADAHMAIG\n"
+ "AAMBAKMWMBQwEgYDVR0TAQH/BAgwBgEB/wIBAQ==\n";
+ static WCHAR bigCertBase64W[] =
+-L"MHoCAQEwAgYAMBUxEzARBgNVBAMTCkp1YW4gTGFuZwAwIhgPMTYwMTAxMDEw,DAw\n"
++L"MHoCAQEwAgYAMBUxEzARBgNVBAMTCkp1YW4gTGFuZwAwIhgPMTYwMTAxMDEwMDAw\n"
+ "MDBaGA8xNjAxMDEwMTAwMDAwMFowFTETMBEGA1UEAxMKSnVhbiBMYW5nADAHMAIG\n"
+ "AAMBAKMWMBQwEgYDVR0TAQH/BAgwBgEB/wIBAQ==\n";
+ static BYTE signedWithCertWithValidPubKeyContent[] = {
+@@ -266,12 +266,13 @@ static void test_query_object(void)
+     ret = CryptQueryObject(CERT_QUERY_OBJECT_BLOB, &blob,
+      CERT_QUERY_CONTENT_FLAG_ALL, CERT_QUERY_FORMAT_FLAG_ALL, 0, NULL, NULL,
+      NULL, NULL, NULL, NULL);
++    ok(ret, "CryptQueryObject failed: %08lx\n", GetLastError());
++    SetLastError(0xdeadbeef);
++    ret = CryptQueryObject(CERT_QUERY_OBJECT_BLOB, &blob,
++     CERT_QUERY_CONTENT_FLAG_ALL, CERT_QUERY_FORMAT_FLAG_BINARY, 0, NULL, NULL,
++     NULL, NULL, NULL, NULL);
+     ok(!ret && GetLastError() == CRYPT_E_NO_MATCH,
+      "expected CRYPT_E_NO_MATCH, got %08lx\n", GetLastError());
+-    /* For brevity, not tested here, but tested on Windows:  same failure
+-     * (CRYPT_E_NO_MATCH) when the wide character base64-encoded cert
+-     * is written to a file and queried.
+-     */
+     /* Test with a valid signed message */
+     blob.pbData = signedWithCertWithValidPubKeyContent;
+     blob.cbData = sizeof(signedWithCertWithValidPubKeyContent);

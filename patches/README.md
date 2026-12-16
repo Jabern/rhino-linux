@@ -1,6 +1,6 @@
 # Wine Patches for Rhinoceros on Linux
 
-This directory contains 30 topic patches for Wine 12.0-rc1 that make **McNeel Rhinoceros** run on Linux under X11 / Xwayland: viewports, WebView2 panels, Cloud Zoo sign-in, menus and window management. Patches that fix the same feature are kept as one patch. [docs/patches.md](../docs/patches.md) explains each patch and records which patches upstream Wine has replaced.
+This directory contains 31 topic patches for Wine 12.0-rc1 that make **McNeel Rhinoceros** run on Linux under X11 / Xwayland: viewports, WebView2 panels, Cloud Zoo sign-in, menus and window management. Patches that fix the same feature are kept as one patch. [docs/patches.md](../docs/patches.md) explains each patch and records which patches upstream Wine has replaced.
 
 ---
 
@@ -38,6 +38,7 @@ This directory contains 30 topic patches for Wine 12.0-rc1 that make **McNeel Rh
 | **29** | `29-vcomp-static-loop-wrap.patch` | `vcomp` | Count 32-bit static OpenMP loops with extreme bounds without signed overflow, in `vcomp` and its test. |
 | **30** | `30-winex11-unmanage-captionless-popups.patch` | `winex11.drv` | A window is checked again on its first show for whether the window manager should handle it: Rhino 9's autocomplete list (a WPF window that drops its caption before it is shown) opens under the command line on Niri instead of as a separate window. |
 | **31** | `31-win32u-layered-window-client-surfaces.patch` | `win32u` | Windows drawn with `UpdateLayeredWindow` keep their whole surface when they have a GL or Vulkan surface (rendered offscreen by patch 07): Rhino 9's popup toolbars and tooltips were black on Wine 12. |
+| **32** | `32-crypt32-utf16-base64-certificates.patch` | `crypt32` | `CryptQueryObject` reads certificates written as UTF-16 base64, as Windows does: Rhino loads its embedded McNeel root certificates that way to check that a plug-in is signed before it asks Cloud Zoo for the plug-in's license, so VisualARQ (and other plug-ins with Cloud Zoo licenses) stayed unlicensed. |
 
 ---
 

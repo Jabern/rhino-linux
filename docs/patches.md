@@ -1,6 +1,6 @@
 # Wine Patches Reference
 
-This repository keeps 30 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
+This repository keeps 31 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
 
 Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they follow up, and removed eight patches that had no effect for Rhino or worked against Windows' behavior: see [Removed in 1.5.11](#removed-in-1511) and [Old numbers](#old-numbers).
 
@@ -40,6 +40,7 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 | 29 | [`29-vcomp-static-loop-wrap`](../patches/29-vcomp-static-loop-wrap.patch) | `vcomp` | 32-bit static OpenMP loop counts with extreme bounds |
 | 30 | [`30-winex11-unmanage-captionless-popups`](../patches/30-winex11-unmanage-captionless-popups.patch) | `winex11.drv` | Rhino 9's autocomplete list stays under the command line |
 | 31 | [`31-win32u-layered-window-client-surfaces`](../patches/31-win32u-layered-window-client-surfaces.patch) | `win32u` | Rhino 9's popup toolbars and tooltips aren't black |
+| 32 | [`32-crypt32-utf16-base64-certificates`](../patches/32-crypt32-utf16-base64-certificates.patch) | `crypt32` | Plug-ins with Cloud Zoo licenses (VisualARQ) get their license |
 
 ---
 
@@ -241,6 +242,12 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 - **Problem**: Rhino 9's popup toolbars (middle click) and tooltips are WPF windows with per-pixel alpha. WPF gives them a Direct3D device, so DXVK makes a Vulkan surface on each, but draws them with `UpdateLayeredWindow`. A window with a GL or Vulkan surface has its client area clipped out of its window surface, where the client window is meant to show; patch 07 renders the client windows of layered windows offscreen, so for these windows nothing was left. Up to Wine 11 an empty clip meant no clip; Wine 12.0-rc1 clips everything (upstream commit c9afae15), so the colors never reached the X window: the popups and tooltips were solid black.
 - **Solution**: windows drawn with `UpdateLayeredWindow` keep their whole surface; their client surfaces aren't clipped out of it. Layered windows that use `SetLayeredWindowAttributes` and other windows are clipped as before.
 - **Checked**: a test program with a D3D9Ex device on a layered window (`GetDC` on the back buffer, then `UpdateLayeredWindow`) was black on 12.0-rc1 and shows its colors and alpha with the patch, as on 11.20. Rhino 9.1 under Mutter: the middle-click popup, its cascading toolbar and the tooltips are drawn. Rhino 8's popup, not a layered window, is unchanged.
+
+### Patch 32: Plug-ins With Cloud Zoo Licenses Get Their License
+- **Subsystem**: `dlls/crypt32/object.c`, `dlls/crypt32/tests/object.c`
+- **Problem**: VisualARQ 3 in Cloud mode stayed unlicensed, with no message, while Rhino's own Cloud Zoo license worked (issue #15). Before Rhino asks Cloud Zoo for a plug-in's license, `ZooClient.ClientManager.GetLicense` checks that the plug-in is signed by a certificate from McNeel (`IsCallerSignedByMcNeel`). That check loads McNeel's two root certificates from ZooClient.dll's resources: it reads each PEM file as text and passes it to `X509Certificate2` as UTF-16 bytes (`Encoding.Unicode.GetBytes`). Windows' `CryptQueryObject` decodes base64 written as UTF-16; Wine's did that for signed messages, not for certificates, so it returned `CRYPT_E_NO_MATCH`, the exception ended `GetLicense`, and no license was asked for. Wine's test said Windows refuses UTF-16 certificates, but its UTF-16 sample had a comma in place of an `M`, so Windows refused it as invalid base64.
+- **Solution**: certificates, CRLs and CTLs given as base64 are also tried as UTF-16, as signed messages already were. The test's UTF-16 sample is corrected, and it is expected to load, but not as binary.
+- **Checked**: Wine's crypt32 object test passes (17 tests). Both McNeel root certificates load as UTF-16 PEM. Rhino 8.36 with VisualARQ 3.13.1 in Cloud mode: before, VisualARQ said it was "running in unlicensed mode" and nothing was asked of Cloud Zoo; with the patch, Rhino shows "VisualARQ Needs a License", and logging in asks Cloud Zoo, which answers that the account has no VisualARQ license (the test account has none).
 
 ---
 
