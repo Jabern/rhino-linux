@@ -229,6 +229,11 @@ if [ ! -x "$WINE_BIN" ] || [ ! -d "$RHINO_DIR" ]; then
 fi
 
 # Convert Linux paths or file:// URIs to Windows paths
+# A file in the prefix's drive_c goes by its C: path: Wine leaves the prefix's own
+# folder out of directory listings, so the Windows shell can't find anything inside
+# it through Z:. Rhino adds the model it opens to its recent files (MFC asks the shell
+# for the file), and a model passed through Z: made Rhino crash while it started.
+drive_c="$(readlink -f "$WINEPREFIX/drive_c" 2>/dev/null || true)"
 args=()
 for arg in "$@"; do
     if [[ "$arg" =~ ^file:// ]]; then
@@ -249,7 +254,12 @@ for arg in "$@"; do
     fi
     if [ -e "$decoded_arg" ]; then
         abs_arg="$(readlink -f "$decoded_arg")"
-        args+=("Z:${abs_arg//\//\\}")
+        if [ -n "$drive_c" ] && [[ "$abs_arg" == "$drive_c"/* ]]; then
+            rel="${abs_arg#"$drive_c"/}"
+            args+=("C:\\${rel//\//\\}")
+        else
+            args+=("Z:${abs_arg//\//\\}")
+        fi
     elif [[ "$arg" == ?:* || "$arg" == -* || "$arg" =~ ^/[a-zA-Z] ]]; then
         args+=("$arg")
     elif [[ "$arg" == /* ]]; then
