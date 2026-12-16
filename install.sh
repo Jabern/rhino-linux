@@ -48,8 +48,8 @@ RHINO_INSTALLER=""
 RUN_RHINO=0
 WINE_INSTALL_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/wine-rhino"
 WINE_SOURCE_TAG="wine-12.0-rc1"
-WINE_RELEASE_URL="https://github.com/Jabern/rhino-linux/releases/download/v1.5.22/wine-rhino-12.0-rc1-x86_64.tar.xz"
-WINE_RELEASE_SHA256="2bbde3cf883b7d9cac06961d8d67be762e4f35a94b0be9086f3eb60e4ea3e093"
+WINE_RELEASE_URL="https://github.com/Jabern/rhino-linux/releases/download/v1.5.24/wine-rhino-12.0-rc1-x86_64.tar.xz"
+WINE_RELEASE_SHA256="ebdced8a37c59766f58864e6fb8d6be16ee429248d664cb14bfa99318ef1aa23"
 
 # Rhino versions and their prefixes (rhino_prefix_for, find_rhino_dir, ...)
 # shellcheck source=tools/rhino-versions.sh
