@@ -1,6 +1,6 @@
 # Wine Patches Reference
 
-This repository keeps 33 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
+This repository keeps 36 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
 
 Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they follow up, and removed eight patches that had no effect for Rhino or worked against Windows' behavior: see [Removed in 1.5.11](#removed-in-1511) and [Old numbers](#old-numbers).
 
@@ -42,6 +42,10 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 | 31 | [`31-win32u-layered-window-client-surfaces`](../patches/31-win32u-layered-window-client-surfaces.patch) | `win32u` | Rhino 9's popup toolbars and tooltips aren't black |
 | 32 | [`32-crypt32-utf16-base64-certificates`](../patches/32-crypt32-utf16-base64-certificates.patch) | `crypt32` | Plug-ins with Cloud Zoo licenses (VisualARQ) get their license |
 | 33 | [`33-ntdll-exact-name-finds-hidden-folders`](../patches/33-ntdll-exact-name-finds-hidden-folders.patch) | `ntdll` | Rhino 9 opens models from the prefix's `drive_c` given on the command line |
+| 34 | [`34-winex11-native-child-windows`](../patches/34-winex11-native-child-windows.patch) | `winex11.drv` | WebView2-Linux draws inside Rhino's windows |
+| 35 | [`35-win32u-gpu-memory-size-dword`](../patches/35-win32u-gpu-memory-size-dword.patch) | `win32u` | WPF renders on the GPU when it has more than 4 GiB |
+| 36 | [`36-ntdll-getprocaddress-without-loader-lock`](../patches/36-ntdll-getprocaddress-without-loader-lock.patch) | `ntdll` | `GetProcAddress` doesn't wait for the loader lock |
+| 37 | [`37-ntdll-loader-lock-thread-exit`](../patches/37-ntdll-loader-lock-thread-exit.patch) | `ntdll` | Exiting threads don't wait forever for the loader lock |
 
 ---
 
@@ -262,6 +266,24 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 - **Problem**: [WebView2-Linux](https://github.com/Jabern/WebView2-Linux) answers Rhino 8 and 9's WebView2 calls with a Linux Chromium (CEF) instead of Microsoft's Edge runtime. Chromium draws into an X window, but Wine gives a child window no X window of its own, so the browser had nowhere inside Rhino's window to draw.
 - **Solution**: a child window with the `__wine_x11_native_child` property gets its own X window for the browser to draw into. It follows the Win32 visibility of the window and of its parents, including a parent without an X window being shown or hidden, and it is cut away for input where it is hidden or clipped. The Win32 focus stays with the window when the X focus moves into the browser. This is WebView2-Linux's `wine-patches/0002`, rebased onto patch 30: only its `WindowPosChanged` hunk moved.
 - **Checked**: `tests/webview2` in Rhino 8.36 and Rhino 9.1 with WebView2-Linux v0.1.0. Pages load, scripts and web messages work, and the Script Editor, Command Help and Web Browser panels draw inside Rhino as they do with Edge. Edge WebView2 still works with the patch. One difference from Edge, in WebView2-Linux itself: a `file:///C:/` page sees a Linux path as its own address.
+
+### Patch 35: WPF Renders on the GPU When It Has More Than 4 GiB
+- **Subsystem**: `dlls/win32u/sysparams.c`
+- **Problem**: Wine writes each GPU's memory to the registry twice: `HardwareInformation.qwMemorySize` (64-bit) and `HardwareInformation.MemorySize` (32-bit, capped at 4 GiB - 1 on Windows). The cap used `ULONG_MAX`, which is 64-bit in Wine's Unix code, so nothing was capped and the cast to 32 bits kept the size modulo 4 GiB: an 8 GiB GPU got 0. WPF reads that value and, seeing no video memory, reports rendering tier 0 and draws in software. Rhino 8 and 9 use WPF for panels, dialogs and the command line. Upstream Wine has the same bug.
+- **Solution**: cap at `0xffffffff`, as Windows does. From Revit on Linux (its patch 54).
+- **Checked**: Rhino 8.36 and 9.1 with an 8 GiB RTX 3070: `MemorySize` was 0 and `RenderCapability.Tier` 0 (software) with patches 02-34; with the patch, `MemorySize` is 4294967295 and the tier is 2 (hardware), in both.
+
+### Patch 36: `GetProcAddress` Doesn't Wait for the Loader Lock
+- **Subsystem**: `dlls/ntdll/loader.c`
+- **Problem**: Wine's `LdrGetProcedureAddress` always took the loader lock; Windows' `GetProcAddress` doesn't. A thread holding a lock of its own and calling `GetProcAddress` deadlocked with a thread that held the loader lock (in its thread-detach notifications) and waited for that same lock. Revit on Linux hit it when a model opened: native `msftedit.dll` held its feature-staging lock and asked ntdll for an export while an exiting thread ran `msftedit`'s `DLL_THREAD_DETACH`. Any program with native DLLs that do the same can hang this way, Rhino and its plug-ins included.
+- **Solution**: when another thread holds the loader lock, a plain export of a loaded module is looked up without it, under a new SRW lock that guards the module tree (taken exclusively where modules are added and removed). Forwarded exports, modules not in the tree, and relay or snoop tracing still wait for the loader lock. From Revit on Linux (its patch 47).
+- **Checked**: see patch 37: both were tested together.
+
+### Patch 37: Exiting Threads Don't Wait Forever for the Loader Lock
+- **Subsystem**: `dlls/ntdll/loader.c`
+- **Problem**: a thread's exit takes the loader lock to send `DLL_THREAD_DETACH`. When another thread held it while running its own thread-detach notifications and those waited for the exiting thread (a DLL releasing a device whose worker threads it joins: DXVK's D3D11 device released from `TextEngine.dll` in Revit), neither could go on, and the process stayed alive after its last window closed. Lookups that Windows answers without the loader lock waited for it too: `GetModuleHandle` of a loaded DLL, forwarded exports, `RtlPcToFileHeader` (C++ exceptions and stack walks) and a `FreeLibrary` that isn't the last reference.
+- **Solution**: an exiting thread waits up to a second while the loader lock's owner is in thread-detach notifications, then exits without its own notifications. `GetModuleHandle` (by base name, without a path, when one module has that name), forwarded exports whose target is loaded, `RtlPcToFileHeader`, releasing a reference that isn't the last one and unloading a resource-only DLL don't wait for the loader lock; they use the module tree lock of patch 36, which now also guards the module hash table. From Revit on Linux (its patch 53), on top of patch 36.
+- **Checked**: patches 35-37 built on 02-34 with WebView2-Linux. Rhino 8.36 and 9.1 start (ready in 13 s and 15 s), draw their four viewports, and `RhinoApp.Exit()` ends the process in about 1 s (Rhino 8: 1.1 s, Rhino 9: 1.4 s; 2-4 s with patches 02-34), with no thread or wineserver left and no crash log. `tests/webview2` with WebView2-Linux (fa1335b) passes 12 of 12 in both, and the Script Editor, Command Help and Web Browser panels draw.
 
 ---
 
