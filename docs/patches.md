@@ -1,6 +1,6 @@
 # Wine Patches Reference
 
-This repository keeps 32 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
+This repository keeps 33 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
 
 Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they follow up, and removed eight patches that had no effect for Rhino or worked against Windows' behavior: see [Removed in 1.5.11](#removed-in-1511) and [Old numbers](#old-numbers).
 
@@ -255,6 +255,13 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 - **Problem**: Rhino 9.1 crashed at start whenever the launcher passed it a model stored in the prefix's `drive_c` (from a file manager or `rhino-linux <path>`), with or without images. Wine leaves the prefix folder, `/dev`, `/proc` and `/sys` out of directory listings so that searches through `Z:` don't walk into them, but it also hid them from a lookup of their exact name: `FindFirstFileW("Z:\home\…\<prefix>")` failed although the folder exists. The shell parses a path one folder at a time with `FindFirstFileW`, so `SHCreateItemFromParsingName` returned "file not found" for any `Z:` path through the prefix. After opening a model, Rhino adds it to its recent files; MFC's `CRecentFileList::Add` asks the shell for the file and throws when it fails, and at start nothing caught it. Through File > Open, MFC showed "Encountered an improper argument." instead.
 - **Solution**: the hidden folders are left out only of listings with a wildcard (or without a mask); a lookup of the exact name finds them, as on Windows. The launcher also passes a model inside `drive_c` by its `C:` path.
 - **Checked**: `SHCreateItemFromParsingName` on a `Z:` path into the prefix returns "file not found" (0x80070002) on Wine 11.20 and 12.0-rc1, and succeeds with the patch. `dir Z:\` still leaves out `dev`, `proc` and `sys`, and a listing of the folder holding the prefix still leaves out the prefix. Wine's ntdll `directory` and kernel32 `file` tests pass as before (0 failures). Rhino 9.1 opens a model from `drive_c` given as a Linux path, with the patch or with the launcher change alone; without them it crashed every time.
+
+
+### Patch 34: WebView2-Linux Draws Inside Rhino's Windows
+- **Subsystem**: `dlls/winex11.drv/window.c`, `event.c`, `bitblt.c`
+- **Problem**: [WebView2-Linux](https://github.com/Jabern/WebView2-Linux) answers Rhino 8 and 9's WebView2 calls with a Linux Chromium (CEF) instead of Microsoft's Edge runtime. Chromium draws into an X window, but Wine gives a child window no X window of its own, so the browser had nowhere inside Rhino's window to draw.
+- **Solution**: a child window with the `__wine_x11_native_child` property gets its own X window for the browser to draw into. It follows the Win32 visibility of the window and of its parents, including a parent without an X window being shown or hidden, and it is cut away for input where it is hidden or clipped. The Win32 focus stays with the window when the X focus moves into the browser. This is WebView2-Linux's `wine-patches/0002`, rebased onto patch 30: only its `WindowPosChanged` hunk moved.
+- **Checked**: `tests/webview2` in Rhino 8.36 and Rhino 9.1 with WebView2-Linux v0.1.0. Pages load, scripts and web messages work, and the Script Editor, Command Help and Web Browser panels draw inside Rhino as they do with Edge. Edge WebView2 still works with the patch. One difference from Edge, in WebView2-Linux itself: a `file:///C:/` page sees a Linux path as its own address.
 
 ---
 
