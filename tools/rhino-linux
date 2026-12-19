@@ -269,14 +269,32 @@ for arg in "$@"; do
     fi
 done
 
-# WebView2 mode: real Edge WebView2 enabled for panels and Cloud Zoo (Rhino 8 and 9)
+# WebView2 for the panels, the Script Editor and Cloud Zoo sign-in (Rhino 8 and 9):
+# RHINO_WEBVIEW=native (default): WebView2-Linux, Wine's own WebView2Loader.dll with a
+#   Linux Chromium (CEF) host from the runtime's lib/wine-webview2; no Edge needed.
+# RHINO_WEBVIEW=edge: Microsoft's Edge WebView2 runtime installed in the prefix.
+# RHINO_WEBVIEW2=0 (older setting): no browser at all, a stub answers instead.
 ms="$WINEPREFIX/drive_c/Program Files (x86)/Microsoft"
+RHINO_WEBVIEW="${RHINO_WEBVIEW-$(rhino_config_get RHINO_WEBVIEW)}"
+wv2_host="${WINE_WEBVIEW2_HOST:-$(dirname "$WINE_BIN")/../lib/wine-webview2/wv2host}"
+if [ "$RHINO_MAJOR" != 7 ] && [ "${RHINO_WEBVIEW2:-1}" = "1" ] && [ "${RHINO_WEBVIEW:-native}" != edge ] \
+   && [ ! -x "$wv2_host" ]; then
+    echo "rhino-linux: WebView2-Linux is not in this Wine runtime; using Edge WebView2" >&2
+    RHINO_WEBVIEW=edge
+fi
 if [ "$RHINO_MAJOR" = 7 ]; then
     :  # Rhino 7 has no embedded browser
 elif [ "${RHINO_WEBVIEW2:-1}" = "1" ]; then
     [ -d "$ms/EdgeWebView.disabled" ] && mv "$ms/EdgeWebView.disabled" "$ms/EdgeWebView"
     [ -d "$ms/EdgeCore.disabled" ] && mv "$ms/EdgeCore.disabled" "$ms/EdgeCore"
     unset WEBVIEW2_BROWSER_EXECUTABLE_FOLDER
+    if [ "${RHINO_WEBVIEW:-native}" = edge ]; then
+        # Rhino's own WebView2Loader.dll, which starts Edge's msedgewebview2.exe
+        export WINEDLLOVERRIDES="webview2loader=n;${WINEDLLOVERRIDES:-}"
+    else
+        export WINEDLLOVERRIDES="webview2loader=b;${WINEDLLOVERRIDES:-}"
+        [ -n "${WINE_WEBVIEW2_HOST:-}" ] && export WINE_WEBVIEW2_HOST
+    fi
 else
     wv2stub="$WINEPREFIX/drive_c/wv2stub"
     if [ ! -f "$wv2stub/msedgewebview2.exe" ]; then

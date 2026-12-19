@@ -737,6 +737,7 @@ class Window(Adw.ApplicationWindow):
         if len(gpus) > 1:
             box.append(self.graphics_group(gpus))
         box.append(self.opengl_group())
+        box.append(self.webview_group())
         amd_gpu = amd_render_gpu(versions)
         if amd_gpu:
             box.append(self.amd_render_group(*amd_gpu))
@@ -825,6 +826,28 @@ class Window(Adw.ApplicationWindow):
             combo.set_subtitle(subtitle)
             write_config("RHINO_GL", key)
             self.toast(f"Rhino uses {'Zink' if key else 'the native driver'} from its next start")
+        row.connect("notify::selected", changed)
+        group.add(row)
+        return group
+
+    def webview_group(self):
+        """The browser behind Rhino 8 and 9's web panels (RHINO_WEBVIEW, which rhino-linux
+        reads): WebView2-Linux, or Microsoft's Edge WebView2 in the prefix."""
+        group = Adw.PreferencesGroup(title="Web panels",
+                                     description="Rhino 8 and 9 show the Script Editor, some panels and the "
+                                                 "Rhino account sign-in in an embedded browser.")
+        choices = [("", "WebView2-Linux", "A Linux Chromium that Wine embeds in Rhino's windows"),
+                   ("edge", "Microsoft Edge WebView2", "Microsoft's WebView2 runtime, running in Wine")]
+        row = Adw.ComboRow(title="Browser", model=Gtk.StringList.new([c[1] for c in choices]))
+        index = 1 if read_config().get("RHINO_WEBVIEW") == "edge" else 0
+        row.set_selected(index)
+        row.set_subtitle(choices[index][2])
+
+        def changed(combo, _param):
+            key, name, subtitle = choices[combo.get_selected()]
+            combo.set_subtitle(subtitle)
+            write_config("RHINO_WEBVIEW", key)
+            self.toast(f"Rhino uses {name} from its next start")
         row.connect("notify::selected", changed)
         group.add(row)
         return group

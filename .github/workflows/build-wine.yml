@@ -34,6 +34,11 @@ jobs:
   build-wine:
     name: Build Wine (${{ inputs.wine_version || 'wine-12.0-rc1' }})
     runs-on: ubuntu-24.04
+    env:
+      # WebView2-Linux, the default browser of Rhino 8 and 9's web panels
+      # (RHINO_WEBVIEW in tools/rhino-linux): its release add-on, pinned by checksum
+      WEBVIEW2_LINUX_VERSION: v0.1.0
+      WEBVIEW2_LINUX_SHA256: 5dbf38b016b6d65a373fbc6024db44b758b6e76382dcb9b78fa1a6d5d57ccd7e
 
     steps:
       - name: Check out repository
@@ -232,6 +237,16 @@ jobs:
           cp "$GITHUB_WORKSPACE/gpu-bridges/amdhip64/amdhip64_6.dll.so" \
              "$GITHUB_WORKSPACE/gpu-bridges/ze_loader/ze_loader.dll.so" lib/wine/rhino-bridges/
           strip --strip-unneeded lib/wine/rhino-bridges/*.so
+          # WebView2-Linux: Wine's own webview2loader.dll and a Linux Chromium (CEF) host in
+          # lib/wine-webview2, which patch 34 lets Wine embed in Rhino's windows
+          wv2="webview2-linux-$WEBVIEW2_LINUX_VERSION-x86_64"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$wv2.tar.xz" \
+            "https://github.com/Jabern/WebView2-Linux/releases/download/$WEBVIEW2_LINUX_VERSION/$wv2.tar.xz"
+          echo "$WEBVIEW2_LINUX_SHA256  $RUNNER_TEMP/$wv2.tar.xz" | sha256sum -c
+          tar -C "$RUNNER_TEMP" -xJf "$RUNNER_TEMP/$wv2.tar.xz"
+          sh "$RUNNER_TEMP/$wv2/install.sh" "$PWD"
+          test -x lib/wine-webview2/wv2host && test -s lib/wine/x86_64-windows/webview2loader.dll \
+            || { echo "::error::WebView2-Linux is not in the runtime"; exit 1; }
           ./bin/wine --version
           # Refuse runtimes that only start on newer CPUs: glibc will not load a binary
           # whose ISA note asks for more than baseline x86-64 (v1.1.0 asked for v4).
