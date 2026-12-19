@@ -1,6 +1,6 @@
 # Wine Patches for Rhinoceros on Linux
 
-This directory contains 33 topic patches for Wine 12.0-rc1 that make **McNeel Rhinoceros** run on Linux under X11 / Xwayland: viewports, WebView2 panels, Cloud Zoo sign-in, menus and window management. Patches that fix the same feature are kept as one patch. [docs/patches.md](../docs/patches.md) explains each patch and records which patches upstream Wine has replaced.
+This directory contains 36 topic patches for Wine 12.0-rc1 that make **McNeel Rhinoceros** run on Linux under X11 / Xwayland: viewports, WebView2 panels, Cloud Zoo sign-in, menus and window management. Patches that fix the same feature are kept as one patch. [docs/patches.md](../docs/patches.md) explains each patch and records which patches upstream Wine has replaced.
 
 ---
 
@@ -41,6 +41,9 @@ This directory contains 33 topic patches for Wine 12.0-rc1 that make **McNeel Rh
 | **32** | `32-crypt32-utf16-base64-certificates.patch` | `crypt32` | `CryptQueryObject` reads certificates written as UTF-16 base64, as Windows does: Rhino loads its embedded McNeel root certificates that way to check that a plug-in is signed before it asks Cloud Zoo for the plug-in's license, so VisualARQ (and other plug-ins with Cloud Zoo licenses) stayed unlicensed. |
 | **33** | `33-ntdll-exact-name-finds-hidden-folders.patch` | `ntdll` | A lookup of the exact name finds the prefix's own folder (and `/dev`, `/proc`, `/sys`), which directory listings leave out: the shell can parse `Z:` paths into the prefix, and Rhino 9 no longer crashes when it opens a model from the prefix's `drive_c` given on the command line. |
 | **34** | `34-winex11-native-child-windows.patch` | `winex11.drv` | Child windows marked `__wine_x11_native_child` get an X window of their own that a Linux program draws into: WebView2-Linux's Chromium shows inside Rhino 8 and 9's web panels, hidden and clipped with them. From WebView2-Linux, rebased onto these patches. |
+| **35** | `35-win32u-gpu-memory-size-dword.patch` | `win32u` | The 32-bit `HardwareInformation.MemorySize` registry value is capped at 4 GiB - 1, as on Windows, instead of wrapping: an 8 GiB GPU read 0, and WPF (Rhino 8 and 9's panels and dialogs) fell back to software rendering. From Revit on Linux (its patch 54). |
+| **36** | `36-ntdll-getprocaddress-without-loader-lock.patch` | `ntdll` | `GetProcAddress` finds a plain export without waiting for the loader lock when another thread holds it, as Windows does: no deadlock between a thread in `GetProcAddress` and one holding the loader lock in its thread-detach notifications. From Revit on Linux (its patch 47). |
+| **37** | `37-ntdll-loader-lock-thread-exit.patch` | `ntdll` | A thread that exits while another thread runs thread-detach notifications no longer waits forever for the loader lock, and `GetModuleHandle` of a loaded DLL, forwarded exports, `RtlPcToFileHeader` and a `FreeLibrary` that isn't the last one don't wait for it either, as on Windows: a process no longer stays alive after its last window closes. From Revit on Linux (its patch 53). |
 
 ---
 

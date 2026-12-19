@@ -1,0 +1,357 @@
+diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
+index 5e563ce..98e06f0 100644
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -198,7 +198,7 @@ static RTL_BITMAP tls_bitmap;
+ static RTL_BITMAP tls_expansion_bitmap;
+ 
+ static WINE_MODREF *cached_modref;
+-/* guards base_address_index_tree for lookups done without the loader_section */
++/* guards base_address_index_tree and hash_table for lookups done without the loader_section */
+ static RTL_SRWLOCK module_tree_lock = RTL_SRWLOCK_INIT;
+ static WINE_MODREF *last_failed_modref;
+ 
+@@ -1583,8 +1583,8 @@ static WINE_MODREF *alloc_module( HMODULE hModule, const UNICODE_STRING *nt_name
+                    &wm->ldr.InLoadOrderLinks);
+     InsertTailList(&NtCurrentTeb()->Peb->LdrData->InMemoryOrderModuleList,
+                    &wm->ldr.InMemoryOrderLinks);
+-    InsertTailList(&hash_table[hash_basename( &wm->ldr.BaseDllName )], &wm->ldr.HashLinks);
+     RtlAcquireSRWLockExclusive( &module_tree_lock );
++    InsertTailList(&hash_table[hash_basename( &wm->ldr.BaseDllName )], &wm->ldr.HashLinks);
+     if (rtl_rb_tree_put( &base_address_index_tree, wm->ldr.DllBase, &wm->ldr.BaseAddressIndexNode, base_address_compare ))
+         ERR( "rtl_rb_tree_put failed.\n" );
+     RtlReleaseSRWLockExclusive( &module_tree_lock );
+@@ -2063,15 +2063,57 @@ NTSTATUS WINAPI LdrUnlockLoaderLock( ULONG flags, ULONG_PTR magic )
+  * Windows does. Returns FALSE when the loader_section is needed: the module
+  * is not in the module tree, or the export is forwarded.
+  */
++static BOOL find_basename_unlocked( const WCHAR *name, HMODULE *base );
++static BOOL find_export_unlocked_depth( HMODULE module, const ANSI_STRING *name, ULONG ord,
++                                        void **address, NTSTATUS *status, int depth );
++
++/* Resolve a forwarded export "dll.function" or "dll.#ordinal" whose module is already loaded. */
++static BOOL find_forward_unlocked( const char *forward, void **address, NTSTATUS *status, int depth )
++{
++    const char *dot = strrchr( forward, '.' );
++    WCHAR dll[MAX_PATH];
++    ANSI_STRING func;
++    HMODULE target;
++    ULONG ord = 0;
++    int i, len;
++
++    if (!dot || dot == forward || (len = dot - forward) > MAX_PATH - 5) return FALSE;
++    for (i = 0; i < len; i++) dll[i] = (unsigned char)forward[i];
++    wcscpy( dll + len, L".dll" );
++    if (!find_basename_unlocked( dll, &target )) return FALSE;
++    if (dot[1] == '#')
++    {
++        const char *p;
++        if (!dot[2]) return FALSE;
++        for (p = dot + 2; *p; p++)
++        {
++            if (*p < '0' || *p > '9') return FALSE;
++            ord = ord * 10 + (*p - '0');
++        }
++        return find_export_unlocked_depth( target, NULL, ord, address, status, depth );
++    }
++    RtlInitAnsiString( &func, dot + 1 );
++    return find_export_unlocked_depth( target, &func, 0, address, status, depth );
++}
++
+ static BOOL find_export_unlocked( HMODULE module, const ANSI_STRING *name, ULONG ord,
+                                   void **address, NTSTATUS *status )
++{
++    return find_export_unlocked_depth( module, name, ord, address, status, 0 );
++}
++
++static BOOL find_export_unlocked_depth( HMODULE module, const ANSI_STRING *name, ULONG ord,
++                                        void **address, NTSTATUS *status, int depth )
+ {
+     const IMAGE_EXPORT_DIRECTORY *exports;
+     const DWORD *functions;
+     DWORD exp_size, ordinal;
++    char forward[MAX_PATH];
+     BOOL ret = FALSE;
+     void *proc;
+ 
++    forward[0] = 0;
++
+     RtlAcquireSRWLockShared( &module_tree_lock );
+     if (!rtl_rb_tree_get( &base_address_index_tree, module, base_address_compare )) goto done;
+ 
+@@ -2093,7 +2135,10 @@ static BOOL find_export_unlocked( HMODULE module, const ANSI_STRING *name, ULONG
+     proc = get_rva( module, functions[ordinal] );
+     if ((const char *)proc >= (const char *)exports && (const char *)proc < (const char *)exports + exp_size)
+     {
+-        ret = FALSE;  /* forwarded: may need to load a module */
++        /* forwarded: resolved below if the target module is loaded, else with the loader_section */
++        size_t len = strlen( proc );
++        ret = FALSE;
++        if (depth < 4 && len < sizeof(forward)) memcpy( forward, proc, len + 1 );
+         goto done;
+     }
+     *address = proc;
+@@ -2101,6 +2146,7 @@ static BOOL find_export_unlocked( HMODULE module, const ANSI_STRING *name, ULONG
+ 
+ done:
+     RtlReleaseSRWLockShared( &module_tree_lock );
++    if (forward[0]) return find_forward_unlocked( forward, address, status, depth + 1 );
+     return ret;
+ }
+ 
+@@ -2357,8 +2403,8 @@ static NTSTATUS build_module( LPCWSTR load_path, const UNICODE_STRING *nt_name,
+             /* the module has only be inserted in the load & memory order lists */
+             RemoveEntryList(&wm->ldr.InLoadOrderLinks);
+             RemoveEntryList(&wm->ldr.InMemoryOrderLinks);
+-            RemoveEntryList(&wm->ldr.HashLinks);
+             RtlAcquireSRWLockExclusive( &module_tree_lock );
++            RemoveEntryList(&wm->ldr.HashLinks);
+             RtlRbRemoveNode( &base_address_index_tree, &wm->ldr.BaseAddressIndexNode );
+             RtlReleaseSRWLockExclusive( &module_tree_lock );
+ 
+@@ -3581,6 +3627,45 @@ NTSTATUS WINAPI LdrGetDllFullName( HMODULE module, UNICODE_STRING *name )
+ }
+ 
+ 
++/******************************************************************
++ *		find_basename_unlocked
++ *
++ * Find a loaded module by base name without the loader_section, as Windows
++ * does for GetModuleHandle. Returns FALSE when the loader_section is needed:
++ * a path or an api set name, no such module, or more than one module with
++ * that name (side-by-side assemblies), where redirection decides.
++ */
++static BOOL find_basename_unlocked( const WCHAR *name, HMODULE *base )
++{
++    UNICODE_STRING name_str;
++    PLIST_ENTRY mark, entry;
++    HMODULE found = NULL;
++    const WCHAR *p;
++
++    for (p = name; *p; p++) if (*p == '\\' || *p == '/' || *p == ':') return FALSE;
++    if (!wcsnicmp( name, L"api-", 4 ) || !wcsnicmp( name, L"ext-", 4 )) return FALSE;
++    RtlInitUnicodeString( &name_str, name );
++
++    RtlAcquireSRWLockShared( &module_tree_lock );
++    mark = &hash_table[hash_basename( &name_str )];
++    for (entry = mark->Flink; entry != mark; entry = entry->Flink)
++    {
++        WINE_MODREF *mod = CONTAINING_RECORD(entry, WINE_MODREF, ldr.HashLinks);
++        if (!RtlEqualUnicodeString( &name_str, &mod->ldr.BaseDllName, TRUE )) continue;
++        if (found || mod->system || (mod->ldr.Flags & LDR_REDIRECTED))
++        {
++            found = NULL;
++            break;
++        }
++        found = mod->ldr.DllBase;
++    }
++    RtlReleaseSRWLockShared( &module_tree_lock );
++    if (!found) return FALSE;
++    *base = found;
++    return TRUE;
++}
++
++
+ /******************************************************************
+  *		LdrGetDllHandleEx (NTDLL.@)
+  */
+@@ -3614,7 +3699,19 @@ NTSTATUS WINAPI LdrGetDllHandleEx( ULONG flags, LPCWSTR load_path, ULONG *dll_ch
+ 
+     dllname = append_dll_ext( name->Buffer );
+ 
+-    RtlEnterCriticalSection( &loader_section );
++    /* Don't wait for a thread that holds the loader_section (for example one
++     * running DLL_THREAD_DETACH) only to look up a loaded module. */
++    if (!RtlTryEnterCriticalSection( &loader_section ))
++    {
++        if (!load_path && (flags & LDR_GET_DLL_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT) &&
++            find_basename_unlocked( dllname ? dllname : name->Buffer, base ))
++        {
++            RtlFreeHeap( GetProcessHeap(), 0, dllname );
++            TRACE( "%s -> %p (without the loader lock)\n", debugstr_us(name), *base );
++            return STATUS_SUCCESS;
++        }
++        RtlEnterCriticalSection( &loader_section );
++    }
+ 
+     status = find_dll_file( load_path, dllname ? dllname : name->Buffer,
+                             &nt_name, &wm, &mapping, &image_info, &id, &redirected, TRUE );
+@@ -4004,6 +4101,35 @@ void WINAPI RtlExitUserProcess( DWORD status )
+  *		LdrShutdownThread (NTDLL.@)
+  *
+  */
++/* thread id of the thread running DLL_THREAD_DETACH notifications, if any */
++static LONG thread_detach_owner;
++
++/* Take the loader_section for the exit of this thread. Returns FALSE, without it, when
++ * the thread holding it keeps running thread detach notifications: those may wait for
++ * this thread to exit (a DLL that releases a device whose worker threads it joins), so
++ * waiting would deadlock. */
++static BOOL enter_loader_section_for_thread_exit(void)
++{
++    LARGE_INTEGER delay = { .QuadPart = -10000 };  /* 1 ms */
++    LONG owner;
++    int i;
++
++    if (RtlTryEnterCriticalSection( &loader_section )) return TRUE;
++    for (i = 0; i < 1000; i++)
++    {
++        owner = ReadNoFence( &thread_detach_owner );
++        if (!owner || owner != HandleToLong( loader_section.OwningThread ))
++        {
++            RtlEnterCriticalSection( &loader_section );
++            return TRUE;
++        }
++        NtDelayExecution( FALSE, &delay );
++        if (RtlTryEnterCriticalSection( &loader_section )) return TRUE;
++    }
++    WARN( "thread %04lx is in thread detach notifications, exiting without them\n", owner );
++    return FALSE;
++}
++
+ void WINAPI LdrShutdownThread(void)
+ {
+     PLIST_ENTRY mark, entry;
+@@ -4011,6 +4137,7 @@ void WINAPI LdrShutdownThread(void)
+     WINE_MODREF *wm;
+     UINT i;
+     void **pointers;
++    BOOL locked;
+ 
+     TRACE("()\n");
+ 
+@@ -4019,10 +4146,11 @@ void WINAPI LdrShutdownThread(void)
+ 
+     RtlProcessFlsData( NtCurrentTeb()->FlsSlots, 1 );
+ 
+-    RtlEnterCriticalSection( &loader_section );
++    locked = enter_loader_section_for_thread_exit();
+ 
+-    if (!NtCurrentTeb()->SkipThreadAttach)
++    if (locked && !NtCurrentTeb()->SkipThreadAttach)
+     {
++        WriteNoFence( &thread_detach_owner, HandleToLong( NtCurrentTeb()->ClientId.UniqueThread ) );
+         wm = get_modref( NtCurrentTeb()->Peb->ImageBaseAddress );
+         mark = &NtCurrentTeb()->Peb->LdrData->InInitializationOrderModuleList;
+         for (entry = mark->Blink; entry != mark; entry = entry->Blink)
+@@ -4039,6 +4167,7 @@ void WINAPI LdrShutdownThread(void)
+         }
+ 
+         if (wm->ldr.TlsIndex == -1) call_tls_callbacks( wm->ldr.DllBase, DLL_THREAD_DETACH );
++        WriteNoFence( &thread_detach_owner, 0 );
+     }
+ 
+     RtlAcquirePebLock();
+@@ -4054,7 +4183,7 @@ void WINAPI LdrShutdownThread(void)
+     NtCurrentTeb()->TlsExpansionSlots = NULL;
+     RtlReleasePebLock();
+ 
+-    RtlLeaveCriticalSection( &loader_section );
++    if (locked) RtlLeaveCriticalSection( &loader_section );
+     /* don't call DbgUiGetThreadDebugObject as some apps hook it and terminate if called */
+     if (NtCurrentTeb()->DbgSsReserved[1]) NtClose( NtCurrentTeb()->DbgSsReserved[1] );
+     RtlFreeThreadActivationContextStack();
+@@ -4074,8 +4203,8 @@ static void free_modref( WINE_MODREF *wm )
+ 
+     RemoveEntryList(&wm->ldr.InLoadOrderLinks);
+     RemoveEntryList(&wm->ldr.InMemoryOrderLinks);
+-    RemoveEntryList(&wm->ldr.HashLinks);
+     RtlAcquireSRWLockExclusive( &module_tree_lock );
++    RemoveEntryList(&wm->ldr.HashLinks);
+     RtlRbRemoveNode( &base_address_index_tree, &wm->ldr.BaseAddressIndexNode );
+     RtlReleaseSRWLockExclusive( &module_tree_lock );
+     if (wm->ldr.InInitializationOrderLinks.Flink)
+@@ -4184,6 +4313,58 @@ static NTSTATUS MODULE_DecRefCount( LDR_DDAG_NODE *node, void *context )
+  *
+  *
+  */
++/* A loaded module that runs no code when unloaded: no entry point, imports or TLS callbacks
++ * (resource-only DLLs). Uses the module tree lock, not the loader_section. */
++static BOOL is_inert_module_unlocked( HMODULE module )
++{
++    const LDR_DATA_TABLE_ENTRY *mod;
++    RTL_BALANCED_NODE *node;
++    BOOL ret = FALSE;
++    ULONG size;
++
++    RtlAcquireSRWLockShared( &module_tree_lock );
++    if ((node = rtl_rb_tree_get( &base_address_index_tree, module, base_address_compare )))
++    {
++        mod = CONTAINING_RECORD( node, LDR_DATA_TABLE_ENTRY, BaseAddressIndexNode );
++        ret = !mod->EntryPoint && !(mod->Flags & LDR_WINE_INTERNAL) &&
++              !RtlImageDirectoryEntryToData( module, TRUE, IMAGE_DIRECTORY_ENTRY_IMPORT, &size ) &&
++              !RtlImageDirectoryEntryToData( module, TRUE, IMAGE_DIRECTORY_ENTRY_TLS, &size );
++    }
++    RtlReleaseSRWLockShared( &module_tree_lock );
++    return ret;
++}
++
++/* Release a reference that isn't the last one, as Windows does without the loader lock.
++ * Other changes of LoadCount happen with the loader_section: racing one of them can
++ * only leave the count too high (the module stays loaded), never too low. */
++static BOOL release_ref_unlocked( HMODULE module )
++{
++    LDR_DATA_TABLE_ENTRY *mod;
++    RTL_BALANCED_NODE *node;
++    BOOL ret = FALSE;
++    SHORT count;
++
++    RtlAcquireSRWLockShared( &module_tree_lock );
++    if ((node = rtl_rb_tree_get( &base_address_index_tree, module, base_address_compare )))
++    {
++        mod = CONTAINING_RECORD( node, LDR_DATA_TABLE_ENTRY, BaseAddressIndexNode );
++        while (!(mod->Flags & LDR_UNLOAD_IN_PROGRESS))
++        {
++            count = *(volatile SHORT *)&mod->LoadCount;
++            if (count == -1) { ret = TRUE; break; }  /* pinned */
++            if (count <= 1) break;  /* the last reference: unloading needs the loader_section */
++            if (InterlockedCompareExchange16( &mod->LoadCount, count - 1, count ) == count)
++            {
++                TRACE( "(%s) ldr.LoadCount: %d\n", debugstr_w(mod->BaseDllName.Buffer), count - 1 );
++                ret = TRUE;
++                break;
++            }
++        }
++    }
++    RtlReleaseSRWLockShared( &module_tree_lock );
++    return ret;
++}
++
+ NTSTATUS WINAPI LdrUnloadDll( HMODULE hModule )
+ {
+     WINE_MODREF *wm;
+@@ -4193,7 +4374,19 @@ NTSTATUS WINAPI LdrUnloadDll( HMODULE hModule )
+ 
+     TRACE("(%p)\n", hModule);
+ 
+-    RtlEnterCriticalSection( &loader_section );
++    /* Unloading a module that runs no code doesn't wait for a thread that holds the
++     * loader_section (for example one running DLL_THREAD_DETACH, which may wait for a
++     * lock of the caller): the module stays loaded instead. */
++    if (!RtlTryEnterCriticalSection( &loader_section ))
++    {
++        if (release_ref_unlocked( hModule )) return STATUS_SUCCESS;
++        if (is_inert_module_unlocked( hModule ))
++        {
++            TRACE( "%p stays loaded: the loader lock is busy\n", hModule );
++            return STATUS_SUCCESS;
++        }
++        RtlEnterCriticalSection( &loader_section );
++    }
+ 
+     free_lib_count++;
+     if ((wm = get_modref( hModule )) != NULL)
+@@ -4744,9 +4937,11 @@ PVOID WINAPI RtlPcToFileHeader( PVOID pc, PVOID *address )
+     LDR_DATA_TABLE_ENTRY *module;
+     PVOID ret = NULL;
+ 
+-    RtlEnterCriticalSection( &loader_section );
++    /* the module tree lock, not the loader_section, as on Windows: C++ exceptions and
++     * stack walks call this, also while another thread runs DLL notifications */
++    RtlAcquireSRWLockShared( &module_tree_lock );
+     if (!LdrFindEntryForAddress( pc, &module )) ret = module->DllBase;
+-    RtlLeaveCriticalSection( &loader_section );
++    RtlReleaseSRWLockShared( &module_tree_lock );
+     *address = ret;
+     return ret;
+ }

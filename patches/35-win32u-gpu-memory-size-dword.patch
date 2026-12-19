@@ -1,0 +1,15 @@
+diff --git a/dlls/win32u/sysparams.c b/dlls/win32u/sysparams.c
+index a79d7ad..b140df9 100644
+--- a/dlls/win32u/sysparams.c
++++ b/dlls/win32u/sysparams.c
+@@ -1647,7 +1647,9 @@ static BOOL write_gpu_to_registry( const struct gpu *gpu, const struct pci_id *p
+     set_reg_value( hkey, dac_typeW, REG_SZ, ramdacW, sizeof(ramdacW) );
+ 
+     set_reg_value( hkey, qw_memory_sizeW, REG_QWORD, &memory_size, sizeof(memory_size) );
+-    value = (ULONG)min( memory_size, (ULONGLONG)ULONG_MAX );
++    /* ULONG_MAX is 64-bit in Unix builds, so a GPU with more than 4 GiB
++     * of memory got its size modulo 4 GiB here (0 for 8 GiB). Cap it like Windows. */
++    value = (ULONG)min( memory_size, (ULONGLONG)0xffffffff );
+     set_reg_value( hkey, memory_sizeW, REG_DWORD, &value, sizeof(value) );
+ 
+     set_reg_ascii_value( hkey, "DriverVersion", driver_vendor_to_version( pci->vendor ) );
