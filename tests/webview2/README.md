@@ -29,6 +29,9 @@ Eto's `WebView`, the control Rhino's panels use, and its `CoreWebView2`:
 | core | `CoreWebView2` version and settings |
 | web message | `chrome.webview.postMessage` reaches .NET as JSON |
 | resource filter | `WebResourceRequested` serves a page from .NET |
+| filter http\*://\*, handler does nothing | with a `WebResourceRequested` filter for `http*://*` on every resource type (as Revit's Account Details dialog adds), https://www.rhino3d.com/ still loads from the network |
+| filter http\*://\*, deferral | the same, with a handler that takes a deferral and completes it 0.2 s later |
+| filter http\*://\*, request header | the same, with a handler that adds a request header |
 | navigation events | `NavigationCompleted` with `IsSuccess` |
 | document script | `AddScriptToExecuteOnDocumentCreatedAsync` runs on new pages |
 | capture | `CapturePreviewAsync` returns a picture |

@@ -199,6 +199,72 @@ def _():
     return "ok"
 
 
+def load_through_filter(tag, handler, tick=None):
+    """Navigates to https://www.rhino3d.com/ with a WebResourceRequested filter for
+    http*://* on every resource type, as Revit's Account Details dialog adds, and the
+    given handler on it. tick() is called while waiting (to complete deferrals)."""
+    from Microsoft.Web.WebView2.Core import CoreWebView2WebResourceContext as Ctx
+    core, seen, done, errors = b[0].core, [], [], []
+    def on_req(s, e):
+        try:
+            seen.append(str(e.Request.Uri))
+            handler(e)
+        except Exception as x:
+            errors.append(str(x))
+    def on_done(s, e):
+        done.append((e.IsSuccess, str(e.WebErrorStatus)))
+    def wait():
+        if tick:
+            tick()
+        return bool(done)
+    url = "https://www.rhino3d.com/?wv2filter=" + tag
+    core.AddWebResourceRequestedFilter("http*://*", Ctx.All)
+    core.WebResourceRequested += on_req
+    core.NavigationCompleted += on_done
+    try:
+        core.Navigate(url)
+        pump_until(wait, 60)
+        # let a failed navigation's retry end here, not in the next test
+        pump_until(lambda: tick() if tick else False, 1 if done and done[0][0] else 4)
+    finally:
+        core.NavigationCompleted -= on_done
+        core.WebResourceRequested -= on_req
+        core.RemoveWebResourceRequestedFilter("http*://*", Ctx.All)
+    title = b[0].wv.DocumentTitle
+    detail = "NavigationCompleted %r, title %r, %d requests through the handler (first %s)" % (
+        done[0] if done else None, title, len(seen), seen[0][:60] if seen else None)
+    assert not errors, "handler raised: %s; %s" % (errors[0], detail)
+    assert any(u.startswith(url) for u in seen), "the page's request never reached the handler; " + detail
+    assert done, "no NavigationCompleted; " + detail
+    assert done[0][0], "navigation failed; " + detail
+    assert title and "Rhino" in title, "not the page's title; " + detail
+    return detail
+
+
+@test("filter http*://*, handler does nothing: https page loads")
+def _():
+    return load_through_filter("none", lambda e: None)
+
+
+@test("filter http*://*, handler takes a deferral, completes it later: https page loads")
+def _():
+    pending = []
+    def handler(e):
+        pending.append((time.time(), e.GetDeferral()))
+    def tick():
+        while pending and time.time() - pending[0][0] > 0.2:
+            pending.pop(0)[1].Complete()
+        return False
+    return load_through_filter("deferral", handler, tick)
+
+
+@test("filter http*://*, handler adds a request header: https page loads")
+def _():
+    def handler(e):
+        e.Request.Headers.SetHeader("X-WV2-Test", "1")
+    return load_through_filter("header", handler)
+
+
 @test("navigation events: NavigationCompleted with IsSuccess")
 def _():
     core, done = b[0].core, []
