@@ -1,0 +1,280 @@
+#! python2
+# Runs inside Rhino 8 or 9 (IronPython 2.7, so no f-strings): tests WebView2 through
+# Eto's WebView, the control Rhino's own panels use, and through its CoreWebView2.
+# Started by run.py with  /runscript="_-RunPythonScript C:\users\Public\wv2test\rhino_wv2_tests.py"
+# Writes C:\users\Public\wv2test\results.json, then the UI steps: for each it writes
+# step-<name>.ready and waits for run.py's step-<name>.done (after its screenshot).
+import clr, json, os, time, traceback
+clr.AddReference("Eto")
+clr.AddReference("Microsoft.Web.WebView2.Core")
+import System
+import Eto.Forms as ef
+import Eto.Drawing as ed
+import Rhino
+from Microsoft.Web.WebView2.Core import CoreWebView2WebResourceContext
+
+DIR = r"C:\users\Public\wv2test"
+RESULTS = os.path.join(DIR, "results.json")
+results = []
+
+
+def pump_until(cond, timeout):
+    end = time.time() + timeout
+    while time.time() < end:
+        Rhino.RhinoApp.Wait()
+        if cond():
+            return True
+        time.sleep(0.02)
+    return cond()
+
+
+def save(done=False):
+    with open(RESULTS + ".tmp", "w") as f:
+        json.dump({"rhino": str(Rhino.RhinoApp.Version), "done": done, "results": results}, f, indent=1)
+    if os.path.exists(RESULTS):
+        os.remove(RESULTS)
+    os.rename(RESULTS + ".tmp", RESULTS)
+
+
+def test(name):
+    def wrap(fn):
+        t0 = time.time()
+        try:
+            detail = fn()
+            ok = True
+        except Exception as e:
+            ok, detail = False, "%s: %s" % (type(e).__name__, e)
+            if not isinstance(e, AssertionError):
+                detail += "\n" + traceback.format_exc()[-800:]
+        results.append({"name": name, "ok": ok, "ms": int((time.time() - t0) * 1000), "detail": detail})
+        print("WV2TEST %s %s %s" % ("PASS" if ok else "FAIL", name, detail))
+        save()
+        return fn
+    return wrap
+
+
+class Browser(object):
+    """An Eto form with a WebView, as Rhino's panels and dialogs host theirs."""
+    def __init__(self, title):
+        self.loaded, self.loading, self.cancel = [], [], []
+        self.wv = ef.WebView()
+        self.wv.DocumentLoaded += lambda s, e: self.loaded.append(str(e.Uri))
+        self.wv.DocumentLoading += self._loading
+        self.form = ef.Form(Title=title, ClientSize=ed.Size(900, 650), Content=self.wv)
+        self.form.Show()
+
+    def _loading(self, s, e):
+        self.loading.append(str(e.Uri))
+        if any(c in str(e.Uri) for c in self.cancel):
+            e.Cancel = True
+
+    def load_html(self, html, timeout=30):
+        n = len(self.loaded)
+        self.wv.LoadHtml(html)
+        assert pump_until(lambda: len(self.loaded) > n, timeout), "DocumentLoaded never came"
+
+    def go(self, url, timeout=30):
+        n = len(self.loaded)
+        self.wv.Url = System.Uri(url)
+        assert pump_until(lambda: len(self.loaded) > n, timeout), "DocumentLoaded never came for " + url
+        return self.loaded[-1]
+
+    def js(self, script):
+        return self.wv.ExecuteScript(script)
+
+    @property
+    def core(self):
+        ctl = self.wv.ControlObject
+        assert pump_until(lambda: ctl.CoreWebView2 is not None, 20), "CoreWebView2 never initialised"
+        return ctl.CoreWebView2
+
+    def close(self):
+        self.form.Close()
+
+
+if not os.path.isdir(DIR):
+    os.makedirs(DIR)
+with open(os.path.join(DIR, "page.html"), "w") as f:
+    f.write("<!doctype html><title>local page</title><body><h1 id=h>Local file</h1></body>")
+
+b = [None]
+
+
+@test("open: a WebView loads an HTML string")
+def _():
+    t0 = time.time()
+    b[0] = Browser("WV2 test")
+    b[0].load_html("<!doctype html><title>t1</title><body style='background:#2a6'><h1>WebView2 test</h1></body>", 60)
+    title = b[0].wv.DocumentTitle
+    assert title == "t1", "title is %r" % title
+    return "first load %.1f s" % (time.time() - t0)
+
+
+@test("script: ExecuteScript returns the page's values")
+def _():
+    r = [b[0].js("return 1+2;"), b[0].js("return 123;"), b[0].js("return 'a\"b';"),
+         b[0].js("return JSON.stringify({x: [1, 2.5, null]});")]
+    assert r[0] == "3", "1+2 gave %r" % r[0]
+    assert r[1] == "123", "123 gave %r" % r[1]
+    # Eto (WPF) strips the quotes of the JSON string Microsoft's WebView2 returns but
+    # leaves its escapes: Edge gives a\\"b here, so Rhino's code expects that
+    assert r[2] == 'a\\"b', "string gave %r" % r[2]
+    assert r[3] == '{\\"x\\":[1,2.5,null]}', "JSON gave %r" % r[3]
+    return repr(r)
+
+
+@test("local file: file:///C:/ page loads and reports a C: address")
+def _():
+    b[0].go("file:///C:/users/Public/wv2test/page.html")
+    href = b[0].js("return location.href;")
+    h1 = b[0].js("return document.getElementById('h').textContent;")
+    assert href.lower().startswith("file:///c:/"), "location.href is %r" % href
+    assert h1 == "Local file", "h1 is %r" % h1
+    return href
+
+
+@test("network: https://www.rhino3d.com/ loads")
+def _():
+    t0 = time.time()
+    b[0].go("https://www.rhino3d.com/", 60)
+    title = b[0].wv.DocumentTitle
+    assert title, "empty title"
+    return "%r in %.1f s" % (title, time.time() - t0)
+
+
+@test("cancel: a navigation cancelled in DocumentLoading does not hang")
+def _():
+    b[0].cancel.append("cancel-me")
+    n = len(b[0].loading)
+    b[0].wv.Url = System.Uri("https://www.rhino3d.com/?cancel-me")
+    pump_until(lambda: len(b[0].loading) > n, 15)
+    assert len(b[0].loading) > n, "DocumentLoading never came"
+    pump_until(lambda: False, 2)
+    cancelled_loaded = any("cancel-me" in u for u in b[0].loaded)
+    b[0].wv.LoadHtml("<title>after cancel</title>after")
+    assert pump_until(lambda: b[0].wv.DocumentTitle == "after cancel", 30), \
+        "next page never loaded, title %r" % b[0].wv.DocumentTitle
+    return "DocumentLoaded for the cancelled navigation: %s" % cancelled_loaded
+
+
+@test("core: CoreWebView2 version and settings")
+def _():
+    core = b[0].core
+    s = core.Settings
+    return "browser %s, script %s, web messages %s, dev tools %s" % (
+        core.Environment.BrowserVersionString, s.IsScriptEnabled, s.IsWebMessageEnabled, s.AreDevToolsEnabled)
+
+
+@test("web message: page postMessage reaches .NET as JSON")
+def _():
+    core, got = b[0].core, []
+    def on_msg(s, e):
+        got.append(e.WebMessageAsJson)
+    core.WebMessageReceived += on_msg
+    try:
+        b[0].js("window.chrome.webview.postMessage({n: 5, s: 'x'}); return 0;")
+        assert pump_until(lambda: got, 10), "no WebMessageReceived"
+    finally:
+        core.WebMessageReceived -= on_msg
+    assert json.loads(got[0]) == {"n": 5, "s": "x"}, "got %r" % got[0]
+    return got[0]
+
+
+@test("resource filter: WebResourceRequested serves a page")
+def _():
+    core = b[0].core
+    def on_req(s, e):
+        html = System.Text.Encoding.UTF8.GetBytes("<title>served</title><body>served by .NET</body>")
+        e.Response = core.Environment.CreateWebResourceResponse(
+            System.IO.MemoryStream(html), 200, "OK", "Content-Type: text/html")
+    core.AddWebResourceRequestedFilter("https://wv2test.example/*", CoreWebView2WebResourceContext.Document)
+    core.WebResourceRequested += on_req
+    try:
+        b[0].go("https://wv2test.example/page", 20)
+        title = b[0].wv.DocumentTitle
+    finally:
+        core.WebResourceRequested -= on_req
+        core.RemoveWebResourceRequestedFilter("https://wv2test.example/*", CoreWebView2WebResourceContext.Document)
+    assert title == "served", "title %r" % title
+    return "ok"
+
+
+@test("navigation events: NavigationCompleted with IsSuccess")
+def _():
+    core, done = b[0].core, []
+    def on_done(s, e):
+        done.append((e.IsSuccess, str(e.WebErrorStatus)))
+    core.NavigationCompleted += on_done
+    try:
+        core.NavigateToString("<title>nav</title>nav")
+        assert pump_until(lambda: done, 15), "no NavigationCompleted"
+    finally:
+        core.NavigationCompleted -= on_done
+    assert done[0][0], "IsSuccess false: %r" % (done[0],)
+    return repr(done)
+
+
+@test("document script: AddScriptToExecuteOnDocumentCreatedAsync runs on new pages")
+def _():
+    core = b[0].core
+    t = core.AddScriptToExecuteOnDocumentCreatedAsync("window.__wv2test = 42;")
+    assert pump_until(lambda: t.IsCompleted, 10), "task never completed"
+    sid = t.Result
+    b[0].load_html("<title>doc script</title>x")
+    v = b[0].js("return window.__wv2test;")
+    core.RemoveScriptToExecuteOnDocumentCreated(sid)
+    assert v == "42", "got %r" % v
+    return "ok"
+
+
+@test("capture: CapturePreviewAsync gives a drawn picture")
+def _():
+    core = b[0].core
+    b[0].load_html("<title>cap</title><body style='margin:0;background:#2a6'><h1 style='color:#fff'>capture</h1></body>")
+    pump_until(lambda: False, 1)
+    ms = System.IO.MemoryStream()
+    from Microsoft.Web.WebView2.Core import CoreWebView2CapturePreviewImageFormat
+    t = core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, ms)
+    assert pump_until(lambda: t.IsCompleted, 15), "capture never completed"
+    assert not t.IsFaulted, "capture failed: %s" % t.Exception
+    data = ms.ToArray()
+    with open(os.path.join(DIR, "capture.png"), "wb") as f:
+        f.write(bytearray(data))
+    assert len(data) > 1000, "only %d bytes" % len(data)
+    return "%d bytes, capture.png" % len(data)
+
+
+@test("close and reopen: three WebViews in a row")
+def _():
+    b[0].close()
+    pump_until(lambda: False, 1)
+    times = []
+    for i in range(3):
+        t0 = time.time()
+        x = Browser("WV2 reopen %d" % i)
+        x.load_html("<title>r%d</title>reopen %d" % (i, i), 40)
+        assert x.wv.DocumentTitle == "r%d" % i, "title %r" % x.wv.DocumentTitle
+        x.close()
+        pump_until(lambda: False, 1)
+        times.append(round(time.time() - t0, 1))
+    return "seconds per open: %r" % times
+
+
+save(done=True)
+
+# UI steps: Rhino's own web panels, opened by their commands; run.py takes a screenshot
+# of each, then writes step-<name>.done.
+def ui_step(name, command, settle=12):
+    for f in ("ready", "done"):
+        p = os.path.join(DIR, "step-%s.%s" % (name, f))
+        if os.path.exists(p):
+            os.remove(p)
+    Rhino.RhinoApp.RunScript(command, False)
+    pump_until(lambda: False, settle)
+    open(os.path.join(DIR, "step-%s.ready" % name), "w").close()
+    pump_until(lambda: os.path.exists(os.path.join(DIR, "step-%s.done" % name)), 120)
+
+ui_step("script-editor", "_ScriptEditor")
+ui_step("command-help", "_CommandHelp")
+ui_step("web-browser", "_WebBrowser")
+open(os.path.join(DIR, "ui.done"), "w").close()
