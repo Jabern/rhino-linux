@@ -957,8 +957,9 @@ class Window(Adw.ApplicationWindow):
         """How Rhino's WPF panels and dialogs draw (RHINO_WPF, which rhino-linux reads):
         on the GPU, or in software when the GPU draws them wrong."""
         group = Adw.PreferencesGroup(title="Panels and dialogs",
-                                     description="Rhino's WPF panels and dialogs draw with Direct3D on the GPU. "
-                                                 "Switch to software if they flicker, stay black or crash Rhino.")
+                                     description="Rhino 8 and 9's WPF panels and dialogs draw with Direct3D on the GPU. "
+                                                 "Switch to software if they flicker, stay black or crash Rhino. "
+                                                 "Rhino 7 always draws them in software.")
         choices = [("", "GPU", "Direct3D on your graphics card"),
                    ("software", "Software", "Drawn by the CPU: slower, but independent of the GPU")]
         row = Adw.ComboRow(title="Drawing", model=Gtk.StringList.new([c[1] for c in choices]))

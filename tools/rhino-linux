@@ -618,6 +618,9 @@ fi
 # can't create a Direct3D device; this is Windows' own switch for everything else.
 RHINO_WPF="${RHINO_WPF-$(rhino_config_get RHINO_WPF)}"
 want_wpf=0; [ "$RHINO_WPF" = software ] && want_wpf=1
+# Rhino 7's WPF panels and popups render black through Direct3D 9 (deploy-rhino.sh):
+# it always draws them in software, whatever the setting.
+[ "$RHINO_MAJOR" = 7 ] && want_wpf=1
 current_wpf="$(awk '/^\[Software\\\\Microsoft\\\\Avalon.Graphics\]/ { s = 1; next } /^\[/ { s = 0 }
                     s && /^"DisableHWAcceleration"=dword:/ { sub(/.*dword:/, ""); sub(/\r$/, ""); print }' \
                "$WINEPREFIX/user.reg" 2>/dev/null)"
