@@ -19,11 +19,25 @@ import run as wv  # the hidden screen and startup-command helpers
 SCRIPT = r"C:\users\Public\perftest\rhino_perf.py"
 
 
-def rhino_running(rhino):
+def rhinos_in(prefix):
+    """Rhino.exe processes whose WINEPREFIX is this prefix (other Rhinos on the machine don't count)."""
+    pids = subprocess.run(["pgrep", "-x", "Rhino.exe"], capture_output=True, text=True).stdout.split()
+    found = []
+    for pid in pids:
+        try:
+            env = Path("/proc", pid, "environ").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if ("WINEPREFIX=" + str(prefix)).encode() in env:
+            found.append(pid)
+    return found
+
+
+def rhino_running(rhino, prefix):
     # The launcher execs Wine, so Rhino.exe is this child process itself. Until it is
     # reaped it stays a zombie that pgrep still finds, so poll it first.
     rhino.poll()
-    return subprocess.run(["pgrep", "-x", "Rhino.exe"], capture_output=True).returncode == 0
+    return bool(rhinos_in(prefix))
 
 
 def main():
@@ -86,8 +100,7 @@ def main():
                 time.sleep(3)
             if result.exists():
                 break
-            if rhino.poll() is not None and subprocess.run(["pgrep", "-x", "Rhino.exe"],
-                                                           capture_output=True).returncode:
+            if rhino.poll() is not None and not rhinos_in(prefix):
                 summary["error"] = "Rhino exited before the script finished"
                 break
             time.sleep(0.5)
@@ -99,10 +112,10 @@ def main():
             summary.update(r)
             # closing: from RhinoApp.Exit to the last Rhino.exe gone
             t_end = time.time() + a.close_wait
-            while time.time() < t_end and rhino_running(rhino):
+            while time.time() < t_end and rhino_running(rhino, prefix):
                 time.sleep(0.2)
             summary["close_s"] = round(time.time() - r["exit_at"], 1)
-            if rhino_running(rhino):
+            if rhino_running(rhino, prefix):
                 summary["close_s"] = "over %d" % a.close_wait
                 wv.screenshot(env, out / "close-hang.png")
     finally:
