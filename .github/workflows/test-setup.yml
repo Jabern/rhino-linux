@@ -39,8 +39,13 @@ jobs:
           bash -n install.sh tools/*.sh tools/rhino-linux tests/*.sh
           shellcheck --severity=error install.sh tools/*.sh tools/rhino-linux tests/*.sh
 
-      - name: Check the app compiles
-        run: python3 -m py_compile tools/rhino-on-linux.py
+      - name: Check the Python tools compile
+        run: python3 -m py_compile tools/*.py
+
+      - name: Unit tests (precompile, launcher arguments)
+        run: |
+          python3 tests/unit/test_precompile.py
+          bash tests/unit/test_launcher_args.sh
 
       - name: Install into a fresh home folder and check the result
         run: tests/setup-test.sh

@@ -19,9 +19,12 @@ ENV_PREFIX="${RHINO_PREFIX:-${WINEPREFIX:-}}"
 
 # Locate companion asset directory
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/rhino-linux"
+# The launcher's own copies come first: the data folder keeps copies deploy-rhino.sh
+# made, which an app update doesn't refresh. Only dxvk-rhino.conf, which the user may
+# edit there (the app's Expert tools), is read from the data folder first.
 find_asset() {
     local name="$1"
-    if [ -f "$DATA_DIR/$name" ]; then
+    if [ "$name" = dxvk-rhino.conf ] && [ -f "$DATA_DIR/$name" ]; then
         echo "$DATA_DIR/$name"
     elif [ -f "$SCRIPT_DIR/$name" ]; then
         echo "$SCRIPT_DIR/$name"
@@ -29,6 +32,8 @@ find_asset() {
         echo "$SCRIPT_DIR/tools/$name"
     elif [ -f "$SCRIPT_DIR/../tools/$name" ]; then
         echo "$SCRIPT_DIR/../tools/$name"
+    elif [ -f "$DATA_DIR/$name" ]; then
+        echo "$DATA_DIR/$name"
     fi
 }
 
@@ -188,7 +193,7 @@ stop_prefix() {
         echo "warning: Rhino runs in another instance that can't be stopped from here; close it from its window" >&2
         return 1
     fi
-    WINEPREFIX="$prefix" "$WINESERVER_BIN" -w 2>/dev/null || true
+    WINEPREFIX="$prefix" timeout 60 "$WINESERVER_BIN" -w 2>/dev/null || true
 }
 
 if [ "$STOP" -eq 1 ]; then
@@ -241,10 +246,13 @@ fi
 drive_c="$(readlink -f "$WINEPREFIX/drive_c" 2>/dev/null || true)"
 args=()
 for arg in "$@"; do
+    decoded_arg="$arg"
     if [[ "$arg" =~ ^file:// ]]; then
-        arg="${arg#file://}"
+        # a URI's %XX escapes; a plain path is taken as it is (a name may contain %)
+        decoded_arg="$(python3 -c 'import sys, urllib.parse; sys.stdout.write(urllib.parse.unquote(sys.argv[1]))' \
+                       "${arg#file://}" 2>/dev/null)" || decoded_arg="${arg#file://}"
+        arg="$decoded_arg"
     fi
-    decoded_arg=$(printf '%b' "${arg//%/\\x}")
     # A file the sandbox couldn't reach comes through the document portal, in a
     # folder of its own where any other file is a hidden temporary one: Rhino's
     # save renames the model to name.3dmbak there, so the model vanished from its
@@ -265,7 +273,9 @@ for arg in "$@"; do
         else
             args+=("Z:${abs_arg//\//\\}")
         fi
-    elif [[ "$arg" == ?:* || "$arg" == -* || "$arg" =~ ^/[a-zA-Z] ]]; then
+    elif [[ "$arg" == ?:* || "$arg" == -* || "$arg" =~ ^/[a-zA-Z]+([=:].*)?$ ]]; then
+        # a Windows path or a Rhino switch (/nosplash, /runscript=...); a Linux path
+        # has another / and goes through Z: below
         args+=("$arg")
     elif [[ "$arg" == /* ]]; then
         args+=("Z:${arg//\//\\}")
@@ -479,7 +489,7 @@ fi
 # This instance runs the prefix's wineserver: take the broker, so that later
 # launches run here. If another instance just took it, run there instead.
 if use_broker; then
-    rc=0; python3 "$BROKER" claim "$WINEPREFIX" || rc=$?
+    rc=0; python3 "$BROKER" claim "$WINEPREFIX" "$$" || rc=$?   # kept while this launcher lives
     if [ "$rc" -eq 4 ]; then
         rc=0; forward_to_broker "$WINEPREFIX" "${ORIG_ARGS[@]}" || rc=$?
         exit "$rc"
@@ -545,9 +555,16 @@ if [ "$RHINO_HIP" != 0 ] && [ -n "$hip_lib" ] && [ -e "$bridges_dir/amdhip64_6.d
     # shellcheck source=rhino-hip.sh
     . "$hip_lib"
     if hip_target="$(hip_supported_gpu "$WINEPREFIX")"; then
-        if ! hip_runtime_installed; then
+        # after a failed download, Rhino starts without waiting for it again for a day
+        hip_failed="${XDG_CACHE_HOME:-$HOME/.cache}/rhino-linux/hip-download-failed"
+        if ! hip_runtime_installed && ! [ -n "$(find "$hip_failed" -mmin -1440 2>/dev/null)" ]; then
             echo "rhino-linux: downloading AMD's HIP runtime for Cycles on $hip_target (about 45 MB)" >&2
-            hip_runtime_install || echo "rhino-linux: could not download the HIP runtime; Cycles uses the CPU" >&2
+            if hip_runtime_install; then
+                rm -f "$hip_failed"
+            else
+                mkdir -p "$(dirname "$hip_failed")" && touch "$hip_failed"
+                echo "rhino-linux: could not download the HIP runtime; Cycles uses the CPU (next try in a day)" >&2
+            fi
         fi
         if hip_runtime_installed; then
             export RHINO_HIP_RUNTIME="$HIP_RUNTIME_DIR"
@@ -695,7 +712,11 @@ rhino_write_start_bat() {
     local macro="$1" a; shift
     {
         printf '@"C:\\Program Files\\%s\\System\\Rhino.exe" /runscript="%s"' "$RHINO_NAME" "${macro//\"/}"
-        for a in "$@"; do printf ' "%s"' "$a"; done
+        for a in "$@"; do
+            # cmd has no escape for " inside quotes, and expands %...%: leave such an argument out
+            case "$a" in *'"'*|*%*|*$'\n'*) echo "rhino-linux: can't pass $a through cmd; left out" >&2; continue ;; esac
+            printf ' "%s"' "$a"
+        done
         printf '\r\n'
     } > "$WINEPREFIX/drive_c/users/Public/rhino-linux-start.bat"
 }
@@ -704,7 +725,8 @@ rhino_run_with_script() {
     local macro="$1"; shift
     rhino_write_start_bat "$macro" "$@"
     "$WINE_BIN" cmd /c 'C:\users\Public\rhino-linux-start.bat'
-    "$WINESERVER_BIN" -w 2>/dev/null || true   # cmd may return before Rhino has closed
+    # cmd may return before Rhino has closed; a sign-in can take a while, not hours
+    timeout 3600 "$WINESERVER_BIN" -w 2>/dev/null || true
     rm -f "$WINEPREFIX/drive_c/users/Public/rhino-linux-start.bat"
 }
 
@@ -725,21 +747,41 @@ rhino_precompile_dotnet() {
     cache="${XDG_CACHE_HOME:-$HOME/.cache}/rhino-linux/crossgen2/$runtime"
     if [ ! -x "$cache/tools/crossgen2" ]; then
         echo "rhino-linux: downloading Microsoft's crossgen2 $runtime (about 12 MB)"
-        pkg="https://www.nuget.org/api/v2/package/microsoft.netcore.app.crossgen2.linux-x64/$runtime"
-        tmp="$(mktemp -d)"
-        if ! { curl -fsSL --retry 3 -o "$tmp/crossgen2.nupkg" "$pkg" 2>/dev/null ||
-               wget -q -O "$tmp/crossgen2.nupkg" "$pkg"; } ||
-           ! python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
-                "$tmp/crossgen2.nupkg" "$tmp/pkg" || [ ! -f "$tmp/pkg/tools/crossgen2" ]; then
+        # downloaded inside the cache, so a stopped download leaves nothing in /tmp
+        mkdir -p "$(dirname "$cache")"
+        rm -rf "$(dirname "$cache")"/.download-*
+        tmp="$(mktemp -d "$(dirname "$cache")/.download-XXXXXX")"
+        # the package is checked against the SHA-512 NuGet publishes for it
+        if ! python3 - "$runtime" "$tmp" <<'PY'
+import base64, hashlib, json, sys, urllib.request, zipfile
+version, tmp = sys.argv[1], sys.argv[2]
+pkg_id = "microsoft.netcore.app.crossgen2.linux-x64"
+def get(url):
+    with urllib.request.urlopen(url, timeout=60) as r:
+        return r.read()
+reg = json.loads(get(f"https://api.nuget.org/v3/registration5-semver1/{pkg_id}/{version}.json"))
+entry = json.loads(get(reg["catalogEntry"]))
+data = get(f"https://api.nuget.org/v3-flatcontainer/{pkg_id}/{version}/{pkg_id}.{version}.nupkg")
+if entry.get("packageHashAlgorithm") != "SHA512" or \
+        base64.b64encode(hashlib.sha512(data).digest()).decode() != entry.get("packageHash"):
+    sys.exit("crossgen2: checksum mismatch")
+open(f"{tmp}/crossgen2.nupkg", "wb").write(data)
+zipfile.ZipFile(f"{tmp}/crossgen2.nupkg").extractall(f"{tmp}/pkg")
+PY
+        then
             rm -rf "$tmp"
             echo "rhino-linux: could not download crossgen2 $runtime" >&2; return 1
+        fi
+        if [ ! -f "$tmp/pkg/tools/crossgen2" ]; then
+            rm -rf "$tmp"; echo "rhino-linux: crossgen2 $runtime package has no crossgen2" >&2; return 1
         fi
         mkdir -p "$(dirname "$cache")"; rm -rf "$cache"
         mv "$tmp/pkg" "$cache"; rm -rf "$tmp"
         chmod +x "$cache/tools/crossgen2"
     fi
     echo "rhino-linux: precompiling Rhino $major's .NET code for .NET $runtime"
-    python3 "$tool" --prefix "$prefix" --version "$major" --crossgen2 "$cache/tools/crossgen2"
+    python3 "$tool" --prefix "$prefix" --version "$major" --rhino-dir "$RHINO_NAME" --runtime "$runtime" \
+        --crossgen2 "$cache/tools/crossgen2"
 }
 
 # --prepare: .NET first (no Rhino running), then Rhino once with the warm-up script.
@@ -750,7 +792,12 @@ if [ -n "$PREPARE" ]; then
             exit 1
         fi
     done
-    "$WINESERVER_BIN" -w 2>/dev/null || true   # the prefix update's wineserver, before files change
+    # the prefix update's wineserver, before files change; something else still running
+    # in the prefix (an installer, winecfg) must not hold this up for good
+    if ! timeout 60 "$WINESERVER_BIN" -w 2>/dev/null; then
+        echo "rhino-linux: something still runs in Rhino $RHINO_MAJOR's prefix; close it (or Rhino is stuck in the app), then prepare again" >&2
+        exit 1
+    fi
     prep_status=0
     if [[ " $PREPARE " == *" dotnet "* ]]; then
         if [ "$RHINO_MAJOR" = 7 ]; then
@@ -773,7 +820,7 @@ if [ -n "$PREPARE" ]; then
             esac
             echo "rhino-linux: Rhino $RHINO_MAJOR opens, draws each display mode once and closes;"
             echo "rhino-linux: sign in if it asks"
-            ( cd "$RHINO_DIR" && rhino_run_with_script "$RHINO_RUNSCRIPT" "${args[@]}" )
+            ( cd "$RHINO_DIR" && rhino_run_with_script "$RHINO_RUNSCRIPT" "${args[@]}" ) || true
             if [ -f "$done_file" ]; then
                 echo "rhino-linux: shaders compiled:"; sed 's/^/  /' "$done_file"
             else

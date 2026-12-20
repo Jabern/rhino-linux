@@ -7,11 +7,13 @@ the same thing.
 Requires: Python 3, PyGObject, GTK 4, libadwaita 1.5+.
 """
 import glob
+import hashlib
 import json
 import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -432,6 +434,7 @@ class Window(Adw.ApplicationWindow):
         self.tool_version = None
         self.log_lines = []
         self.proc = None
+        self.cancelled = False
         self.exit_status = 0
 
         self.toasts = Adw.ToastOverlay()
@@ -629,12 +632,42 @@ class Window(Adw.ApplicationWindow):
         log_scroll.add_css_class("card")
         expander = Gtk.Expander(label="Details", child=log_scroll, expanded=self.expert)
         box.append(expander)
+        self.cancel_btn = Gtk.Button(label="Cancel", halign=Gtk.Align.CENTER)
+        self.cancel_btn.add_css_class("pill")
+        self.cancel_btn.connect("clicked", self.on_cancel)
+        box.append(self.cancel_btn)
         page = self.page(title, box, "progress")
         page.set_can_pop(False)
         return page
 
+    def on_cancel(self, *_):
+        """Stop the running step: it runs in a session of its own (setsid), so its
+        whole process group goes, Wine processes it started included."""
+        if self.proc is None:
+            return
+        self.cancelled = True
+        self.cancel_btn.set_sensitive(False)
+        self.step_label.set_label("Stopping…")
+        pid = self.proc.get_identifier()
+        if not pid:
+            return
+        pgid = int(pid)
+
+        def kill(sig):
+            try:
+                os.killpg(pgid, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+            return False
+        kill(signal.SIGTERM)
+        GLib.timeout_add_seconds(5, kill, signal.SIGKILL)
+
     def run_script(self, title, argv, on_done):
         self.log_lines = []
+        self.cancelled = False
+        # its own session and process group, so Cancel can stop all of it
+        if shutil.which("setsid"):
+            argv = ["setsid"] + list(argv)
         self.nav.push(self.progress_page(title))
         env = dict(os.environ)
         env.pop("WINEDLLOVERRIDES", None)
@@ -704,6 +737,11 @@ class Window(Adw.ApplicationWindow):
         self.proc = None
         self.spinner.set_visible(False)
         self.bar.set_fraction(1.0 if ok else self.bar.get_fraction())
+        if self.cancelled:
+            self.cancelled = False
+            self.nav.replace([self.home_page()] if rhino_installed() else [self.welcome_page()])
+            self.toast("Stopped. Nothing you had is lost; you can start it again.")
+            return
         on_done(ok, detail)
 
     def start_install(self):
@@ -1235,8 +1273,7 @@ class Window(Adw.ApplicationWindow):
 
             def chosen(dlg, res):
                 if dlg.choose_finish(res) == "close":
-                    self.on_stop()
-                    self.install_plugin(path, version)
+                    self.on_stop(then=lambda: self.install_plugin(path, version))
             dialog.choose(self, None, chosen)
         else:
             self.show_failure("The plug-in was not installed", detail)
@@ -1355,8 +1392,17 @@ class Window(Adw.ApplicationWindow):
 
         def download():
             os.makedirs(os.path.dirname(path), exist_ok=True)
+            # the release publishes the bundle's SHA-256 next to it
+            with urllib.request.urlopen(url + ".sha256", timeout=60) as response:
+                expected = response.read().decode().split()[0].lower()
+            digest = hashlib.sha256()
             with urllib.request.urlopen(url, timeout=60) as response, open(path + ".part", "wb") as f:
-                shutil.copyfileobj(response, f)
+                while chunk := response.read(1 << 20):
+                    digest.update(chunk)
+                    f.write(chunk)
+            if digest.hexdigest() != expected:
+                os.unlink(path + ".part")
+                raise RuntimeError("the download doesn't match its published checksum; try again later")
             os.replace(path + ".part", path)
 
         def downloaded(_result, error):
@@ -1377,10 +1423,15 @@ class Window(Adw.ApplicationWindow):
     def repair(self, versions):
         """deploy-rhino.sh for each version in turn."""
         deploy = os.path.join(REPO_DIR, "tools/deploy-rhino.sh")
-        # paths as arguments, never pasted into the script: a prefix may hold " or $
-        script = ('deploy=$1 wine=$2; shift 2; while [ $# -gt 0 ]; do '
+        precompile = os.path.join(REPO_DIR, "tools/rhino-precompile.py")
+        # paths as arguments, never pasted into the script: a prefix may hold " or $.
+        # Repair also puts back Rhino's own .NET assemblies if they were precompiled
+        # (Prepare for a smooth start precompiles them again).
+        script = ('deploy=$1 wine=$2 precompile=$3; shift 3; while [ $# -gt 0 ]; do '
+                  'if [ "$2" != 7 ] && [ -d "$1/drive_c" ]; then '
+                  'python3 "$precompile" --prefix "$1" --version "$2" --undo || true; fi; '
                   '"$deploy" --prefix "$1" --wine "$wine" --version "$2" || exit; shift 2; done')
-        argv = ["bash", "-c", script, "bash", deploy, wine_path()]
+        argv = ["bash", "-c", script, "bash", deploy, wine_path(), precompile]
         for v in versions:
             argv += [prefix_for(v), v]
         names = " and ".join(rhino_name(v) for v in versions) or "Rhino"
@@ -1397,13 +1448,23 @@ class Window(Adw.ApplicationWindow):
         else:
             self.show_failure("That did not work", detail)
 
-    def on_stop(self, *_):
+    def on_stop(self, *_, then=None):
+        """rhino-linux --stop; then() once Rhino is closed."""
         # in a thread: stopping can take up to a minute, and the window must not freeze
         def stop():
-            subprocess.run([launcher(), "--stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+            return subprocess.run([launcher(), "--stop"], stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, timeout=90).returncode
 
-        def done(_result, error):
-            self.toast("Rhino was closed" if error is None else "Rhino is not running")
+        def done(rc, error):
+            if error is not None or rc:
+                self.show_failure("Rhino could not be closed",
+                                  "Close Rhino from its own window, then try again." +
+                                  (f"\n\n{error}" if error is not None else ""))
+                return
+            if then:
+                then()
+            else:
+                self.toast("Rhino is closed")
         in_thread(stop, done)
 
     def uninstall_targets(self, version=None):
@@ -1486,10 +1547,16 @@ class Window(Adw.ApplicationWindow):
         def chosen(dlg, res):
             if dlg.choose_finish(res) != "remove":
                 return
-            self.on_stop()
-            self.remove_targets(targets)
-            self.show_start()
-            self.toast(f"{what} was uninstalled")
+
+            def removed(_result, error):
+                self.show_start()
+                if error is None:
+                    self.toast(f"{what} was uninstalled")
+                else:
+                    self.show_failure(f"{what} was not fully uninstalled", str(error))
+            # Rhino closed first, then the files go, off the window's thread (many GB)
+            self.on_stop(then=lambda: (self.toast(f"Removing {what}…"),
+                                       in_thread(lambda: self.remove_targets(targets), removed)))
         dialog.choose(self, None, chosen)
 
     @staticmethod
@@ -1576,7 +1643,7 @@ class Window(Adw.ApplicationWindow):
 
     def do_close_request(self):
         if self.proc is not None:
-            self.toast("Please wait until this step finishes")
+            self.toast("Wait until this step finishes, or click Cancel")
             return True
         return False
 

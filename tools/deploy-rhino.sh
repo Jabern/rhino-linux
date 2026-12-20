@@ -238,7 +238,12 @@ if [ "$RHINO_VERSION" = 7 ]; then
             done
             wait "$dotnet_pid" || echo "      [WARN] winetricks dotnet48 exited with code $?" >&2
             # The .NET setup leaves its NGen service running; it never exits under Wine.
-            pkill -u "$(id -u)" -f 'mscorsvw|ngen\.exe' 2>/dev/null || true
+            # (only this prefix's: another Rhino 7 may be installing at the same time)
+            for pid in $(pgrep -u "$(id -u)" -f 'mscorsvw|ngen\.exe'); do
+                if tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | grep -qxF "WINEPREFIX=$TARGET_PREFIX"; then
+                    kill "$pid" 2>/dev/null || true
+                fi
+            done
             "$WINESERVER_BIN" -k 2>/dev/null || true
             timeout 30 "$WINESERVER_BIN" -w 2>/dev/null || true
         fi
@@ -789,7 +794,17 @@ fi
 echo "[5/6] Deploying companion assets & saving launcher configuration..."
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/rhino-linux"
 mkdir -p "$DATA_DIR"
-for asset in "msedgewebview2-stub.exe" "dxvk-rhino.conf" "windows-fonts.reg" "windows-colors-dark.reg" "windows-colors-light.reg" "rhino9-256.png" "rhino9-icon.png" "rhino-versions.sh" "rhino-hip.sh" "rhino-warmup.py" "rhino-precompile.py"; do
+# dxvk-rhino.conf there is the one the app's Expert tools edit: replaced only while
+# it is still the copy shipped last time
+shipped="$DATA_DIR/.dxvk-rhino.conf.shipped"
+if [ ! -f "$DATA_DIR/dxvk-rhino.conf" ] || { [ -f "$shipped" ] && cmp -s "$DATA_DIR/dxvk-rhino.conf" "$shipped"; }; then
+    cp -f "$SCRIPT_DIR/dxvk-rhino.conf" "$DATA_DIR/dxvk-rhino.conf"
+    cp -f "$SCRIPT_DIR/dxvk-rhino.conf" "$shipped"
+elif ! cmp -s "$DATA_DIR/dxvk-rhino.conf" "$SCRIPT_DIR/dxvk-rhino.conf"; then
+    echo "      keeping your edited DXVK settings ($DATA_DIR/dxvk-rhino.conf)"
+    [ -f "$shipped" ] || cp -f "$SCRIPT_DIR/dxvk-rhino.conf" "$shipped"
+fi
+for asset in "msedgewebview2-stub.exe" "windows-fonts.reg" "windows-colors-dark.reg" "windows-colors-light.reg" "rhino9-256.png" "rhino9-icon.png" "rhino-versions.sh" "rhino-hip.sh" "rhino-warmup.py" "rhino-precompile.py"; do
     if [ -f "$SCRIPT_DIR/$asset" ]; then
         cp -f "$SCRIPT_DIR/$asset" "$DATA_DIR/$asset"
     fi

@@ -12,7 +12,7 @@ broker runs it in its own instance and passes its output and exit code back.
   rhino-broker.py run PREFIX -- CMD [ARG...]
       Run CMD in the broker's instance. Exits with CMD's exit code, or 3 when
       no broker runs for PREFIX.
-  rhino-broker.py claim PREFIX
+  rhino-broker.py claim PREFIX [LAUNCHER_PID]
       Start the broker for PREFIX in this instance. Exits 0 once it listens,
       or 4 when another instance has one.
 """
@@ -154,7 +154,17 @@ def serve_client(conn, children):
             pass
 
 
-def serve(prefix, server, lock_fd, ready_fd):
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def serve(prefix, server, lock_fd, ready_fd, owner=None):
     children = set()
     os.write(ready_fd, b"1")
     os.close(ready_fd)
@@ -166,6 +176,10 @@ def serve(prefix, server, lock_fd, ready_fd):
         while True:
             time.sleep(2)
             if time.monotonic() - started < 30:
+                continue
+            # the launcher that claimed it may still be getting ready (a download,
+            # precompiling) before any Wine process runs
+            if owner and alive(owner):
                 continue
             if not children and not wineserver_running(prefix):
                 sock_path, _ = paths(prefix)
@@ -181,7 +195,7 @@ def serve(prefix, server, lock_fd, ready_fd):
         threading.Thread(target=serve_client, args=(conn, children), daemon=True).start()
 
 
-def claim(prefix):
+def claim(prefix, owner=None):
     sock_path, lock_path = paths(prefix)
     lock_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
@@ -207,7 +221,7 @@ def claim(prefix):
     devnull = os.open(os.devnull, os.O_RDWR)
     for fd in (0, 1, 2):
         os.dup2(devnull, fd)
-    serve(prefix, server, lock_fd, ready_w)
+    serve(prefix, server, lock_fd, ready_w, owner)
 
 
 def main():
@@ -218,7 +232,8 @@ def main():
             sys.stderr.write("rhino-broker: %s\n" % e)
             return NO_BROKER if sys.argv[1] == "run" else 1
     if len(sys.argv) >= 3 and sys.argv[1] == "claim":
-        return claim(sys.argv[2])
+        owner = int(sys.argv[3]) if len(sys.argv) >= 4 and sys.argv[3].isdigit() else None
+        return claim(sys.argv[2], owner)
     if len(sys.argv) >= 5 and sys.argv[1] == "run" and sys.argv[3] == "--":
         return run(sys.argv[2], sys.argv[4:])
     sys.stderr.write(__doc__)

@@ -71,7 +71,7 @@ install_rhi() {
     local log="$WORK/rhiexec.log"
     echo "Installing Rhino plug-in package $(basename "$1")..."
     "$WINE_BIN" "$RHIEXEC" /silent "/logfile=$(winpath "$log")" "$(winpath "$1")" || true
-    "${WINE_BIN%/wine}/wineserver" -w 2>/dev/null || true
+    timeout 300 "${WINE_BIN%/wine}/wineserver" -w 2>/dev/null || true   # bounded: a leftover must not hang the app
     if grep -q 'Exiting installation with return code Success' "$log" 2>/dev/null; then
         grep -oE "Setting FileName to '[^']+'" "$log" | sed "s/Setting FileName to /  Registered: /" || true
         return 0
@@ -117,7 +117,8 @@ install_windows_installer() {
         *.msi) "$WINE_BIN" msiexec /i "$(winpath "$1")" || rc=$? ;;
         *)     "$WINE_BIN" "$(winpath "$1")" || rc=$? ;;
     esac
-    "${WINE_BIN%/wine}/wineserver" -w 2>/dev/null || true
+    # the installer has closed; what it left running may finish, but not hold the app for good
+    timeout 300 "${WINE_BIN%/wine}/wineserver" -w 2>/dev/null || true
     # 3010 and 1641: installed, Windows would restart (194 and 105 as Unix exit codes)
     case "$rc" in
         0|194|105) return 0 ;;

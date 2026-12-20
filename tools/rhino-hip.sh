@@ -54,7 +54,9 @@ hip_runtime_install() {
     parent="$(dirname "$HIP_RUNTIME_DIR")"
     mkdir -p "$cache" "$parent" || return 1
     if [ ! -f "$tarball" ] || ! echo "$HIP_RUNTIME_SHA256  $tarball" | sha256sum -c --quiet 2>/dev/null; then
-        curl -fL --retry 3 --retry-delay 5 --retry-all-errors -o "$tarball.part" "$HIP_RUNTIME_URL" &&
+        # bounded: the launcher runs this before Rhino starts, maybe with no network
+        curl -fL --connect-timeout 10 --max-time 600 --retry 2 --retry-delay 3 \
+             -o "$tarball.part" "$HIP_RUNTIME_URL" &&
             echo "$HIP_RUNTIME_SHA256  $tarball.part" | sha256sum -c --quiet &&
             mv -f "$tarball.part" "$tarball" || { rm -f "$tarball.part"; return 1; }
     fi
