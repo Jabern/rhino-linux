@@ -20,6 +20,7 @@ broker runs it in its own instance and passes its output and exit code back.
 import fcntl
 import json
 import os
+import signal
 import socket
 import stat
 import struct
@@ -101,7 +102,9 @@ def run(prefix, argv):
         sock.connect(sock_path)
     except OSError:
         return NO_BROKER
-    request = {"argv": argv, "cwd": os.getcwd(), "env": dict(os.environ)}
+    request = {"argv": argv, "cwd": os.getcwd(), "env": dict(os.environ),
+               # a step the app can cancel (--prepare): it ends when this caller goes away
+               "cancel_with_caller": os.environ.get("RHINO_BROKER_CANCEL") == "1"}
     request["env"][CHILD_ENV] = "1"
     send_msg(sock, b"r", json.dumps(request).encode())
     out = {b"o": sys.stdout.buffer, b"e": sys.stderr.buffer}
@@ -114,6 +117,21 @@ def run(prefix, argv):
             out[kind].flush()
     except EOFError:
         return 1
+
+
+def kill_session(sid, sig):
+    """Every process of session sid: what it runs under timeout(1) has a process
+    group of its own, which killpg would miss."""
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            with open("/proc/%s/stat" % entry) as f:
+                fields = f.read().rsplit(")", 1)[1].split()
+            if int(fields[3]) == sid:
+                os.kill(int(entry), sig)
+        except (OSError, IndexError, ValueError):
+            pass
 
 
 def serve_client(conn, children):
@@ -132,6 +150,19 @@ def serve_client(conn, children):
                 pass
             return
         children.add(proc)
+
+        if request.get("cancel_with_caller"):
+            def watch_caller():
+                try:
+                    while conn.recv(4096):
+                        pass
+                except OSError:
+                    pass
+                if proc.poll() is None:  # the caller went away first: Cancel
+                    kill_session(proc.pid, signal.SIGTERM)
+                    time.sleep(5)
+                    kill_session(proc.pid, signal.SIGKILL)
+            threading.Thread(target=watch_caller, daemon=True).start()
 
         def relay(stream, kind):
             for chunk in iter(lambda: stream.read1(65536), b""):

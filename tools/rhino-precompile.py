@@ -127,25 +127,35 @@ def main():
         p.unlink(missing_ok=True)
 
     if a.undo:
-        restored = kept = 0
+        restored = kept = failed = 0
         for rel, v in list(state["files"].items()):
             keep, cur = backup / rel, rhino / rel
-            if keep.exists():
-                now = sha(cur) if cur.exists() else None
-                ours = now is not None and now == v.get("r2r")
-                broken = cur.exists() and kind(cur) is None
-                unknown = v.get("r2r") is None and cur.exists() and kind(cur) == "R2R"
-                if not cur.exists() or ours or broken or unknown:
-                    replace_with(keep, cur)
-                    restored += 1
-                elif now != v.get("il"):
-                    kept += 1   # a Rhino update replaced it: keep the new file
-                keep.unlink()
+            try:
+                if keep.exists() and cur.exists():
+                    now = sha(cur)
+                    ours = now is not None and now == v.get("r2r")
+                    broken = kind(cur) is None
+                    unknown = v.get("r2r") is None and kind(cur) == "R2R"
+                    if ours or broken or unknown:
+                        replace_with(keep, cur)
+                        restored += 1
+                    elif now != v.get("il"):
+                        kept += 1   # a Rhino update replaced it: keep the new file
+                elif keep.exists():
+                    kept += 1       # a Rhino update removed it (replacing is by rename, never a stop)
+                keep.unlink(missing_ok=True)
+            except OSError as e:    # this one stays in the state for the next undo; go on
+                failed += 1
+                print("could not put back %s: %s" % (rel, e), file=sys.stderr)
+                continue
             del state["files"][rel]
             write_state()
+        if failed:
+            print("put back %d original assemblies, %d could not be put back" % (restored, failed))
+            return 1
         shutil.rmtree(backup, ignore_errors=True)
         print("put back %d original assemblies%s" % (
-            restored, ", kept %d that a Rhino update replaced" % kept if kept else ""))
+            restored, ", kept %d that a Rhino update replaced or removed" % kept if kept else ""))
         return 0
 
     runtimes = sorted((pf / "dotnet/shared/Microsoft.NETCore.App").glob("*"), key=version_key)

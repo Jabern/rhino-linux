@@ -168,6 +168,8 @@ forward_to_broker() {
     python3 "$BROKER" run "$prefix" -- "$SELF" "$@"
 }
 if [ "$STOP" -eq 0 ] && use_broker && [ -d "$WINEPREFIX" ]; then
+    # --prepare there ends when this launcher does (the app's Cancel); Rhino doesn't
+    if [ -n "$PREPARE" ]; then export RHINO_BROKER_CANCEL=1; else unset RHINO_BROKER_CANCEL; fi
     rc=0; forward_to_broker "$WINEPREFIX" "${ORIG_ARGS[@]}" || rc=$?
     [ "$rc" -eq 3 ] || exit "$rc"
 fi

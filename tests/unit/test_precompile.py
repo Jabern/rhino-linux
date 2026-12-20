@@ -121,6 +121,18 @@ class Precompile(unittest.TestCase):
         self.assertIn("kept 1", out)
         self.assertEqual((r / "System/RhinoCommon.dll").read_bytes(), new)
 
+    def test_undo_after_rhino_removed_files(self):
+        r = self.rhino()
+        self.run_tool()
+        (r / "System/RhinoCommon.dll").unlink()          # dropped by a Rhino update
+        shutil.rmtree(r / "Plug-ins")                     # a whole folder gone
+        out = self.run_tool("--undo")
+        self.assertIn("put back 1 original", out)
+        self.assertIn("kept 2", out)
+        self.assertFalse((r / "System/RhinoCommon.dll").exists())
+        self.assertFalse((r / "Plug-ins").exists())
+        self.assertIn("put back 0", self.run_tool("--undo"))  # nothing left over
+
     def test_wip_folder_and_runtime(self):
         r = self.rhino("Rhino 9 WIP")
         out = self.run_tool("--runtime", "9.0.1")

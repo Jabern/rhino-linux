@@ -242,3 +242,24 @@ ENTRY
     fi
     return 0
 }
+
+# rhino_prefix_busy PREFIX WINE: whether Rhino runs in PREFIX, in this Flatpak instance
+# or (asked through the prefix's wineserver) another one. Any unclear answer, such as a
+# wineserver of another instance refusing us (patch 13), counts as running.
+rhino_prefix_busy() {
+    local prefix="$1" wine="$2" pid socket out
+    for pid in $(pgrep -x Rhino.exe 2>/dev/null); do
+        if tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | grep -qxF "WINEPREFIX=$prefix"; then
+            return 0
+        fi
+    done
+    # only a prefix whose wineserver runs: asking an idle one would start Wine in it
+    socket="/tmp/.wine-$(id -u)/server-$(stat -L -c '%d-%i' "$prefix" 2>/dev/null | awk -F- '{printf "%x-%x", $1, $2}')/socket"
+    [ -S "$socket" ] || return 1
+    [ -x "$wine" ] || return 0
+    out="$(WINEPREFIX="$prefix" WINEDEBUG=-all timeout 60 "$wine" tasklist /fi "imagename eq Rhino.exe" /fo csv /nh 2>&1)" || return 0
+    case "$out" in
+        *'"Rhino.exe"'*|*'"rhino.exe"'*|*"PID namespace"*) return 0 ;;
+    esac
+    return 1
+}

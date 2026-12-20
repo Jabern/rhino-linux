@@ -105,6 +105,12 @@ if [ -z "$RHINO_VERSION" ] && installed_dir="$(find_rhino_dir "$TARGET_PREFIX")"
     RHINO_VERSION="$(rhino_version_of_dir "$installed_dir")"
 fi
 
+# Files and registry change under a running Rhino otherwise (repair, update)
+if [ -d "$TARGET_PREFIX/drive_c" ] && rhino_prefix_busy "$TARGET_PREFIX" "$WINE_BIN"; then
+    echo "Rhino is running in $TARGET_PREFIX. Save your work, close Rhino, then try again." >&2
+    exit 3
+fi
+
 echo "=========================================================="
 echo " Rhino Prefix Setup"
 echo "=========================================================="
@@ -797,12 +803,16 @@ mkdir -p "$DATA_DIR"
 # dxvk-rhino.conf there is the one the app's Expert tools edit: replaced only while
 # it is still the copy shipped last time
 shipped="$DATA_DIR/.dxvk-rhino.conf.shipped"
-if [ ! -f "$DATA_DIR/dxvk-rhino.conf" ] || { [ -f "$shipped" ] && cmp -s "$DATA_DIR/dxvk-rhino.conf" "$shipped"; }; then
+# (an install from before the marker had its copy replaced at every deploy, so without
+# a marker the copy counts as an earlier shipped one)
+if [ ! -f "$DATA_DIR/dxvk-rhino.conf" ] || [ ! -f "$shipped" ] ||
+        cmp -s "$DATA_DIR/dxvk-rhino.conf" "$shipped" ||
+        cmp -s "$DATA_DIR/dxvk-rhino.conf" "$SCRIPT_DIR/dxvk-rhino.conf"; then
     cp -f "$SCRIPT_DIR/dxvk-rhino.conf" "$DATA_DIR/dxvk-rhino.conf"
     cp -f "$SCRIPT_DIR/dxvk-rhino.conf" "$shipped"
-elif ! cmp -s "$DATA_DIR/dxvk-rhino.conf" "$SCRIPT_DIR/dxvk-rhino.conf"; then
+else
     echo "      keeping your edited DXVK settings ($DATA_DIR/dxvk-rhino.conf)"
-    [ -f "$shipped" ] || cp -f "$SCRIPT_DIR/dxvk-rhino.conf" "$shipped"
+    cp -f "$SCRIPT_DIR/dxvk-rhino.conf" "$shipped"
 fi
 for asset in "msedgewebview2-stub.exe" "windows-fonts.reg" "windows-colors-dark.reg" "windows-colors-light.reg" "rhino9-256.png" "rhino9-icon.png" "rhino-versions.sh" "rhino-hip.sh" "rhino-warmup.py" "rhino-precompile.py"; do
     if [ -f "$SCRIPT_DIR/$asset" ]; then
@@ -822,8 +832,10 @@ echo "[6/6] Installing launcher script & desktop entries..."
 BIN_DIR="$HOME/.local/bin"
 if [ "$SKIP_DESKTOP" -eq 0 ]; then
     mkdir -p "$BIN_DIR"
-    cp -f "$SCRIPT_DIR/rhino-linux" "$BIN_DIR/rhino-linux"
-    chmod +x "$BIN_DIR/rhino-linux"
+    # a new file put in place, never rewritten: a launcher still running reads its script as it goes
+    cp -f "$SCRIPT_DIR/rhino-linux" "$BIN_DIR/.rhino-linux.new"
+    chmod +x "$BIN_DIR/.rhino-linux.new"
+    mv -f "$BIN_DIR/.rhino-linux.new" "$BIN_DIR/rhino-linux"
     # rhino-7 and rhino-8 open that version (the launcher reads its own name)
     ln -sf rhino-linux "$BIN_DIR/rhino-7"
     ln -sf rhino-linux "$BIN_DIR/rhino-8"

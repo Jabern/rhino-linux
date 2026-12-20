@@ -315,20 +315,9 @@ RUNTIME_STAMP="$WINE_INSTALL_DIR/.rhino-linux-runtime"
 # Any installed Rhino running, asked through each prefix's wineserver: unlike pgrep,
 # this also sees a Rhino started from another Flatpak instance (own PID namespace).
 rhino_running_anywhere() {
-    local wine="$WINE_INSTALL_DIR/bin/wine" v p socket
-    [ -x "$wine" ] || return 1
+    local v
     for v in $(rhino_installed_versions); do
-        p="$(rhino_prefix_for "$v")"
-        # only a prefix whose wineserver runs: asking an idle one would start Wine in it
-        socket="/tmp/.wine-$(id -u)/server-$(stat -L -c '%d-%i' "$p" 2>/dev/null | awk -F- '{printf "%x-%x", $1, $2}')/socket"
-        [ -S "$socket" ] || continue
-        # Wine runs there. A wineserver of another Flatpak instance refuses us (patch 13):
-        # anything but a clear answer counts as running.
-        local out
-        out="$(WINEPREFIX="$p" WINEDEBUG=-all timeout 60 "$wine" tasklist /fi "imagename eq Rhino.exe" /fo csv /nh 2>&1)" || return 0
-        case "$out" in
-            *'"Rhino.exe"'*|*'"rhino.exe"'*|*"PID namespace"*) return 0 ;;
-        esac
+        rhino_prefix_busy "$(rhino_prefix_for "$v")" "$WINE_INSTALL_DIR/bin/wine" && return 0
     done
     return 1
 }
