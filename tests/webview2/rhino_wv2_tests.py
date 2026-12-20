@@ -199,10 +199,59 @@ def _():
     return "ok"
 
 
-def load_through_filter(tag, handler, tick=None):
-    """Navigates to https://www.rhino3d.com/ with a WebResourceRequested filter for
-    http*://* on every resource type, as Revit's Account Details dialog adds, and the
-    given handler on it. tick() is called while waiting (to complete deferrals)."""
+class LocalServer(object):
+    """A tiny HTTP server on 127.0.0.1 for the filter tests, polled from the UI thread:
+    it records each request's arrival time, path and headers, so a test can check what
+    really reached the network. Browsers may open idle connections, so it reads only
+    what has arrived and never blocks."""
+    PAGE = "<title>Rhino local test</title><body>local</body>"
+
+    def __init__(self):
+        import System.Net, System.Net.Sockets
+        self.listener = System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0)
+        self.listener.Start()
+        self.port = self.listener.LocalEndpoint.Port
+        self.conns, self.requests = [], []  # requests: (time, path, {lower-case header: value})
+
+    def poll(self):
+        while self.listener.Pending():
+            self.conns.append([self.listener.AcceptTcpClient(), ""])
+        for c in list(self.conns):
+            client, text = c
+            try:
+                n = client.Available
+                if n:
+                    buf = System.Array.CreateInstance(System.Byte, n)
+                    got = client.GetStream().Read(buf, 0, n)
+                    c[1] = text = text + System.Text.Encoding.ASCII.GetString(buf, 0, got)
+                if "\r\n\r\n" not in text:
+                    continue
+                lines = text.split("\r\n\r\n")[0].split("\r\n")
+                headers = dict((k.strip().lower(), v.strip()) for k, _, v in
+                               (l.partition(":") for l in lines[1:]))
+                path = lines[0].split(" ")[1] if len(lines[0].split(" ")) > 1 else ""
+                self.requests.append((time.time(), path, headers))
+                body = self.PAGE if path.startswith("/?") else ""
+                status = "200 OK" if body else "404 Not Found"
+                data = System.Text.Encoding.UTF8.GetBytes(
+                    "HTTP/1.1 %s\r\nContent-Type: text/html\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+                    % (status, len(body), body))
+                client.GetStream().Write(data, 0, data.Length)
+            except Exception:
+                pass  # a connection the browser dropped
+            client.Close()
+            self.conns.remove(c)
+
+    def stop(self):
+        for client, _ in self.conns:
+            client.Close()
+        self.listener.Stop()
+
+
+def load_through_filter(url, handler, tick=None, title_word="Rhino"):
+    """Navigates to url with a WebResourceRequested filter for http*://* on every
+    resource type, as Revit's Account Details dialog adds, and the given handler on it.
+    tick() is called while waiting (to complete deferrals, serve local requests)."""
     from Microsoft.Web.WebView2.Core import CoreWebView2WebResourceContext as Ctx
     core, seen, done, errors = b[0].core, [], [], []
     def on_req(s, e):
@@ -217,18 +266,21 @@ def load_through_filter(tag, handler, tick=None):
         if tick:
             tick()
         return bool(done)
-    url = "https://www.rhino3d.com/?wv2filter=" + tag
     core.AddWebResourceRequestedFilter("http*://*", Ctx.All)
-    core.WebResourceRequested += on_req
-    core.NavigationCompleted += on_done
     try:
-        core.Navigate(url)
-        pump_until(wait, 60)
-        # let a failed navigation's retry end here, not in the next test
-        pump_until(lambda: tick() if tick else False, 1 if done and done[0][0] else 4)
+        core.WebResourceRequested += on_req
+        try:
+            core.NavigationCompleted += on_done
+            try:
+                core.Navigate(url)
+                pump_until(wait, 60)
+                # let a failed navigation's retry end here, not in the next test
+                pump_until(lambda: tick() if tick else False, 1 if done and done[0][0] else 4)
+            finally:
+                core.NavigationCompleted -= on_done
+        finally:
+            core.WebResourceRequested -= on_req
     finally:
-        core.NavigationCompleted -= on_done
-        core.WebResourceRequested -= on_req
         core.RemoveWebResourceRequestedFilter("http*://*", Ctx.All)
     title = b[0].wv.DocumentTitle
     detail = "NavigationCompleted %r, title %r, %d requests through the handler (first %s)" % (
@@ -237,32 +289,73 @@ def load_through_filter(tag, handler, tick=None):
     assert any(u.startswith(url) for u in seen), "the page's request never reached the handler; " + detail
     assert done, "no NavigationCompleted; " + detail
     assert done[0][0], "navigation failed; " + detail
-    assert title and "Rhino" in title, "not the page's title; " + detail
+    assert title and title_word in title, "not the page's title; " + detail
     return detail
+
+
+def nonce():
+    return "%d" % (time.time() * 1000)
+
+
+def rhino3d(tag):
+    return "https://www.rhino3d.com/?wv2filter=%s-%s" % (tag, nonce())
 
 
 @test("filter http*://*, handler does nothing: https page loads")
 def _():
-    return load_through_filter("none", lambda e: None)
+    return load_through_filter(rhino3d("none"), lambda e: None)
 
 
-@test("filter http*://*, handler takes a deferral, completes it later: https page loads")
+@test("filter http*://*, handler takes a deferral, completes it later: page loads, request waits")
 def _():
-    pending = []
+    pending, completed = [], []  # completed: (time, uri)
     def handler(e):
-        pending.append((time.time(), e.GetDeferral()))
-    def tick():
-        while pending and time.time() - pending[0][0] > 0.2:
-            pending.pop(0)[1].Complete()
-        return False
-    return load_through_filter("deferral", handler, tick)
+        pending.append((time.time(), str(e.Request.Uri), e.GetDeferral()))
+    def complete_due(delay):
+        while pending and time.time() - pending[0][0] >= delay:
+            t, uri, d = pending.pop(0)
+            completed.append((time.time(), uri))
+            d.Complete()
+    try:
+        detail = load_through_filter(rhino3d("deferral"), handler, lambda: complete_due(0.2))
+        # the request must reach the network only after Complete(): hold a local page's
+        # request 1 s and see when the server gets it
+        srv = LocalServer()
+        try:
+            url = "http://127.0.0.1:%d/?wv2filter=deferral-%s" % (srv.port, nonce())
+            def tick():
+                srv.poll()
+                complete_due(1.0)
+            load_through_filter(url, handler, tick)
+        finally:
+            srv.stop()
+    finally:
+        while pending:  # never leave a request held
+            pending.pop(0)[2].Complete()
+    done_at = [t for t, uri in completed if uri.startswith(url)]
+    got_at = [t for t, path, h in srv.requests if path.startswith("/?wv2filter=deferral")]
+    assert done_at, "the local page's deferral was never completed"
+    assert got_at, "the local server never got the page's request"
+    assert got_at[0] >= done_at[0], "the request reached the server %.2f s before Complete()" % (done_at[0] - got_at[0])
+    return "%s; the local page's request reached the server %.2f s after Complete()" % (
+        detail, got_at[0] - done_at[0])
 
 
-@test("filter http*://*, handler adds a request header: https page loads")
+@test("filter http*://*, handler adds a request header: page loads, header is sent")
 def _():
     def handler(e):
         e.Request.Headers.SetHeader("X-WV2-Test", "1")
-    return load_through_filter("header", handler)
+    detail = load_through_filter(rhino3d("header"), handler)
+    srv = LocalServer()
+    try:
+        url = "http://127.0.0.1:%d/?wv2filter=header-%s" % (srv.port, nonce())
+        load_through_filter(url, handler, srv.poll)
+    finally:
+        srv.stop()
+    page = [h for t, path, h in srv.requests if path.startswith("/?wv2filter=header")]
+    assert page, "the local server never got the page's request"
+    assert page[0].get("x-wv2-test") == "1", "header not sent; the server got %r" % sorted(page[0])
+    return detail + "; the local server got X-WV2-Test: 1"
 
 
 @test("navigation events: NavigationCompleted with IsSuccess")
