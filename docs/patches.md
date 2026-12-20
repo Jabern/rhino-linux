@@ -46,6 +46,7 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 | 35 | [`35-win32u-gpu-memory-size-dword`](../patches/35-win32u-gpu-memory-size-dword.patch) | `win32u` | WPF renders on the GPU when it has more than 4 GiB |
 | 36 | [`36-ntdll-getprocaddress-without-loader-lock`](../patches/36-ntdll-getprocaddress-without-loader-lock.patch) | `ntdll` | `GetProcAddress` doesn't wait for the loader lock |
 | 37 | [`37-ntdll-loader-lock-thread-exit`](../patches/37-ntdll-loader-lock-thread-exit.patch) | `ntdll` | Exiting threads don't wait forever for the loader lock |
+| 38 | [`38-winex11-child-x-windows-follow-setparent`](../patches/38-winex11-child-x-windows-follow-setparent.patch) | `winex11.drv` | Web panels don't go blank when docked or floated |
 
 ---
 
