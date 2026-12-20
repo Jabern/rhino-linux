@@ -1,6 +1,6 @@
 # Wine Patches Reference
 
-This repository keeps 36 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
+This repository keeps 37 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
 
 Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they follow up, and removed eight patches that had no effect for Rhino or worked against Windows' behavior: see [Removed in 1.5.11](#removed-in-1511) and [Old numbers](#old-numbers).
 
