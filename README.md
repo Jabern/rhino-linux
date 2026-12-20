@@ -193,11 +193,12 @@ too. The Flatpak keeps Rhino and its Windows environments in
   choose the card your monitor is connected to under **Graphics card**.
 - **Rhino pauses the first time it draws a display mode or a new kind of object**,
   for example after installing Rhino or updating the graphics driver: the driver is
-  compiling shaders, once. **Prepare for a smooth start** in the app (it also asks
-  after installing Rhino), or `rhino-linux --version N --prepare`, has Rhino open by
-  itself, draw each display mode and close, so this happens ahead. For Rhino 8 and 9
-  it also precompiles Rhino's .NET code with Microsoft's crossgen2 (downloaded once,
-  about 12 MB); `--prepare=shaders` skips that.
+  compiling shaders, once. **Prepare for a smooth start** in the app, or
+  `rhino-linux --version N --prepare`, has Rhino open by itself, draw each display
+  mode and close, so this happens ahead. Rhino must be signed in for that, so the app
+  offers it on its home page once you've used Rhino. For Rhino 8 and 9 it also
+  precompiles Rhino's .NET code with Microsoft's crossgen2 (downloaded once, about
+  12 MB): the app does that right after installing Rhino; `--prepare=shaders` skips it.
 - **Rhino is stuck or won't open again**: **Close Rhino** in the app, or
   `rhino-linux --stop`.
 - **Cloud Zoo sign-in doesn't come back to Rhino**: start Rhino with

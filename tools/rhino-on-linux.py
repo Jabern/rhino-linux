@@ -6,6 +6,7 @@ the same thing.
 
 Requires: Python 3, PyGObject, GTK 4, libadwaita 1.5+.
 """
+import glob
 import json
 import os
 import re
@@ -154,6 +155,23 @@ def prefix_for(version):
     if IN_FLATPAK:
         return os.path.join(DATA_HOME, f"prefix-rhino{version}")
     return os.path.join(HOME, f".wine-rhino{version}")
+
+
+def shaders_pending(versions):
+    """Versions whose shaders weren't compiled ahead (rhino-linux --prepare leaves
+    rhino-linux-warmup.done) but that have run once, so they are signed in: Rhino
+    writes its settings file when it closes."""
+    if read_config().get("RHINO_PREPARE_ASK") == "0":
+        return []
+    pending = []
+    for v in versions:
+        drive_c = os.path.join(prefix_for(v), "drive_c")
+        if os.path.exists(os.path.join(drive_c, "users/Public/rhino-linux-warmup.done")):
+            continue
+        if glob.glob(os.path.join(drive_c, f"users/*/AppData/Roaming/McNeel/Rhinoceros/{v}.0/settings/"
+                                           "settings-Scheme__Default.xml")):
+            pending.append(v)
+    return pending
 
 
 def installed_versions():
@@ -696,7 +714,15 @@ class Window(Adw.ApplicationWindow):
     def install_done(self, ok, detail):
         v = self.install_version
         if ok and v in installed_versions():
-            self.ask_prepare([v], lambda: self.show_ready(v))
+            if v == "7":  # its installer precompiles .NET itself
+                self.show_ready(v)
+                return
+            # .NET code is precompiled now: no Rhino window, no sign-in. The shaders need
+            # Rhino running, which needs it licensed: the home page offers them after the
+            # first sign-in (shaders_pending).
+            self.run_script(f"Precompiling {rhino_name(v)}'s .NET code",
+                            [launcher(), "--version", v, "--prepare=dotnet"],
+                            lambda _ok, _detail: self.show_ready(v))
         else:
             self.show_failure("The installation did not finish", detail)
 
@@ -740,7 +766,9 @@ class Window(Adw.ApplicationWindow):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
         box.append(Adw.StatusPage(icon_name="object-select-symbolic", title=f"{rhino_name(v)} is ready",
                                   description="You'll also find Rhino in your applications menu. "
-                                              "The first start asks you to sign in with your Rhino account."))
+                                              "The first start asks you to sign in with your Rhino account. "
+                                              "After that, this app offers to compile Rhino's shaders, so it "
+                                              "doesn't pause the first time you use a display mode."))
         open_btn = self.pill(f"Open {rhino_name(v)}")
         open_btn.connect("clicked", lambda *_: self.on_open_rhino(v))
         box.append(open_btn)
@@ -774,6 +802,9 @@ class Window(Adw.ApplicationWindow):
             box.append(app_header("Rhino on Linux", f"{len(versions)} versions of Rhino are installed."))
         if runtime_outdated():
             box.append(self.runtime_update_group())
+        pending = shaders_pending(versions)
+        if pending:
+            box.append(self.shaders_group(pending))
         box.append(self.versions_group(versions))
 
         gpus = [name for kind, name in graphics_cards() if kind == "gpu"]
@@ -821,6 +852,30 @@ class Window(Adw.ApplicationWindow):
         if self.expert:
             box.append(self.expert_group())
         return self.page("Rhino on Linux", box, "home")
+
+    def shaders_group(self, versions):
+        """Rhino has been used (so it is signed in) but its shaders weren't compiled ahead."""
+        group = Adw.PreferencesGroup()
+        names = " and ".join(rhino_name(v) for v in versions)
+        row = Adw.ActionRow(title="Prepare for a smooth start",
+                            subtitle=f"{names} can compile its shaders now, so it doesn't pause the first "
+                                     "time you use a display mode")
+        row.add_prefix(Gtk.Image(icon_name="media-playback-start-symbolic"))
+        button = Gtk.Button(label="Prepare", valign=Gtk.Align.CENTER)
+        button.add_css_class("suggested-action")
+        button.connect("clicked", lambda *_: self.ask_prepare(versions, lambda: self.nav.replace([self.home_page()])))
+        row.add_suffix(button)
+        hide = Gtk.Button(icon_name="window-close-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Don't ask again")
+        hide.add_css_class("flat")
+
+        def dismiss(*_):
+            write_config("RHINO_PREPARE_ASK", "0")
+            self.nav.replace([self.home_page()])
+            self.toast("You'll find it under Maintenance")
+        hide.connect("clicked", dismiss)
+        row.add_suffix(hide)
+        group.add(row)
+        return group
 
     def runtime_update_group(self):
         """After the app was updated: the Wine runtime it comes with isn't installed yet."""
