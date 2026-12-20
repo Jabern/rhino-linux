@@ -738,6 +738,7 @@ class Window(Adw.ApplicationWindow):
             box.append(self.graphics_group(gpus))
         box.append(self.opengl_group())
         box.append(self.webview_group())
+        box.append(self.wpf_group())
         amd_gpu = amd_render_gpu(versions)
         if amd_gpu:
             box.append(self.amd_render_group(*amd_gpu))
@@ -848,6 +849,28 @@ class Window(Adw.ApplicationWindow):
             combo.set_subtitle(subtitle)
             write_config("RHINO_WEBVIEW", key)
             self.toast(f"Rhino uses {name} from its next start")
+        row.connect("notify::selected", changed)
+        group.add(row)
+        return group
+
+    def wpf_group(self):
+        """How Rhino's WPF panels and dialogs draw (RHINO_WPF, which rhino-linux reads):
+        on the GPU, or in software when the GPU draws them wrong."""
+        group = Adw.PreferencesGroup(title="Panels and dialogs",
+                                     description="Rhino's WPF panels and dialogs draw with Direct3D on the GPU. "
+                                                 "Switch to software if they flicker, stay black or crash Rhino.")
+        choices = [("", "GPU", "Direct3D on your graphics card"),
+                   ("software", "Software", "Drawn by the CPU: slower, but independent of the GPU")]
+        row = Adw.ComboRow(title="Drawing", model=Gtk.StringList.new([c[1] for c in choices]))
+        index = 1 if read_config().get("RHINO_WPF") == "software" else 0
+        row.set_selected(index)
+        row.set_subtitle(choices[index][2])
+
+        def changed(combo, _param):
+            key, name, subtitle = choices[combo.get_selected()]
+            combo.set_subtitle(subtitle)
+            write_config("RHINO_WPF", key)
+            self.toast(f"Panels and dialogs draw with {'software' if key else 'the GPU'} from Rhino's next start")
         row.connect("notify::selected", changed)
         group.add(row)
         return group
