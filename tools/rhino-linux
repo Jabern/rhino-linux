@@ -207,17 +207,23 @@ if [ "$STOP" -eq 1 ]; then
         # "Rhino is stuck": every installed version, plus the legacy prefix.
         prefixes="$( { rhino_legacy_prefix; for v in $RHINO_VERSIONS; do rhino_prefix_for "$v"; done; } | sort -u)"
     fi
+    stop_status=0
     while IFS= read -r prefix; do
         [ -d "$prefix/drive_c" ] || continue
         echo "Stopping Rhino Wine prefix ($prefix)..."
         if use_broker; then
             rc=0; RHINO_PREFIX="$prefix" forward_to_broker "$prefix" --stop >/dev/null || rc=$?
-            [ "$rc" -eq 3 ] || continue
+            [ "$rc" -eq 0 ] && continue
+            [ "$rc" -eq 3 ] || { stop_status=1; continue; }
         fi
-        stop_prefix "$prefix" || true
+        stop_prefix "$prefix" || stop_status=1
     done <<< "$prefixes"
-    echo "Rhino Wine prefix stopped."
-    exit 0
+    if [ "$stop_status" -eq 0 ]; then
+        echo "Rhino Wine prefix stopped."
+    else
+        echo "error: Rhino could not be stopped in every prefix" >&2
+    fi
+    exit "$stop_status"
 fi
 if [ "$FRESH" -eq 1 ]; then
     echo "Restarting wineserver for clean http.sys state..."

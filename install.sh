@@ -320,12 +320,15 @@ rhino_running_anywhere() {
     for v in $(rhino_installed_versions); do
         p="$(rhino_prefix_for "$v")"
         # only a prefix whose wineserver runs: asking an idle one would start Wine in it
-        socket="/tmp/.wine-$(id -u)/server-$(stat -c '%d-%i' "$p" 2>/dev/null | awk -F- '{printf "%x-%x", $1, $2}')/socket"
+        socket="/tmp/.wine-$(id -u)/server-$(stat -L -c '%d-%i' "$p" 2>/dev/null | awk -F- '{printf "%x-%x", $1, $2}')/socket"
         [ -S "$socket" ] || continue
-        if WINEPREFIX="$p" WINEDEBUG=-all timeout 60 "$wine" tasklist /fi "imagename eq Rhino.exe" /fo csv /nh 2>/dev/null |
-                grep -qi '"Rhino\.exe"'; then
-            return 0
-        fi
+        # Wine runs there. A wineserver of another Flatpak instance refuses us (patch 13):
+        # anything but a clear answer counts as running.
+        local out
+        out="$(WINEPREFIX="$p" WINEDEBUG=-all timeout 60 "$wine" tasklist /fi "imagename eq Rhino.exe" /fo csv /nh 2>&1)" || return 0
+        case "$out" in
+            *'"Rhino.exe"'*|*'"rhino.exe"'*|*"PID namespace"*) return 0 ;;
+        esac
     done
     return 1
 }
@@ -640,7 +643,7 @@ if [ -n "$RHINO_INSTALLER" ]; then
         done
         timeout 10 "$WINESERVER_BIN" -w 2>/dev/null || true
         # Re-run deployment script to patch greeting & configs
-        "${deploy_cmd[@]}"
+        deploy_one "$TARGET_PREFIX" "$RHINO_VERSION"
         # End the Edge Update service that WebView2's installer starts, and what it runs
         # from its folder: it never exits (deploy-rhino.sh only keeps it from starting
         # again), and it kept this setup's wineserver alive. In the Flatpak, Rhino started

@@ -651,18 +651,29 @@ class Window(Adw.ApplicationWindow):
         pid = self.proc.get_identifier()
         if not pid:
             return
-        pgid = int(pid)
+        sid = int(pid)
 
         def kill(sig):
-            try:
-                os.killpg(pgid, sig)
-            except (ProcessLookupError, PermissionError):
-                pass
+            # the whole session: timeout(1) puts what it runs (winetricks, an
+            # installer) in a process group of its own, which killpg would miss
+            for entry in os.listdir("/proc"):
+                if not entry.isdigit():
+                    continue
+                try:
+                    with open(f"/proc/{entry}/stat") as f:
+                        fields = f.read().rsplit(")", 1)[1].split()
+                    if int(fields[3]) == sid:
+                        os.kill(int(entry), sig)
+                except (OSError, IndexError, ValueError):
+                    pass
             return False
         kill(signal.SIGTERM)
         GLib.timeout_add_seconds(5, kill, signal.SIGKILL)
 
     def run_script(self, title, argv, on_done):
+        if self.proc is not None:  # a double click, or a second step while one runs
+            self.toast("Wait until this step finishes, or click Cancel")
+            return
         self.log_lines = []
         self.cancelled = False
         # its own session and process group, so Cancel can stop all of it
@@ -1273,7 +1284,7 @@ class Window(Adw.ApplicationWindow):
 
             def chosen(dlg, res):
                 if dlg.choose_finish(res) == "close":
-                    self.on_stop(then=lambda: self.install_plugin(path, version))
+                    self.on_stop(then=lambda: self.install_plugin(path, version), version=version)
             dialog.choose(self, None, chosen)
         else:
             self.show_failure("The plug-in was not installed", detail)
@@ -1448,11 +1459,13 @@ class Window(Adw.ApplicationWindow):
         else:
             self.show_failure("That did not work", detail)
 
-    def on_stop(self, *_, then=None):
-        """rhino-linux --stop; then() once Rhino is closed."""
+    def on_stop(self, *_, then=None, version=None):
+        """rhino-linux --stop (one version's Rhino, or all); then() once it is closed."""
+        argv = [launcher(), "--stop"] + (["--version", version] if version else [])
+
         # in a thread: stopping can take up to a minute, and the window must not freeze
         def stop():
-            return subprocess.run([launcher(), "--stop"], stdout=subprocess.DEVNULL,
+            return subprocess.run(argv, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL, timeout=90).returncode
 
         def done(rc, error):
@@ -1556,7 +1569,8 @@ class Window(Adw.ApplicationWindow):
                     self.show_failure(f"{what} was not fully uninstalled", str(error))
             # Rhino closed first, then the files go, off the window's thread (many GB)
             self.on_stop(then=lambda: (self.toast(f"Removing {what}…"),
-                                       in_thread(lambda: self.remove_targets(targets), removed)))
+                                       in_thread(lambda: self.remove_targets(targets), removed)),
+                         version=version)
         dialog.choose(self, None, chosen)
 
     @staticmethod
