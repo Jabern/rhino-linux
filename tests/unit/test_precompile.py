@@ -111,6 +111,19 @@ class Precompile(unittest.TestCase):
         self.assertFalse((r / "System/netcore/Eto.dll.rhino-linux-new").exists())
         self.assertFalse((r / ".rhino-linux-r2r-x").exists())
 
+    def test_undo_restores_files_cut_short(self):
+        # a precompiled file cut off after a valid header (longer than 0x40 bytes)
+        r = self.rhino()
+        self.run_tool()
+        whole = (r / "System/RhinoCommon.dll").read_bytes()
+        for n in (0x48, 0x90, 0x110, 0x190):
+            (r / "System/RhinoCommon.dll").write_bytes(whole[:n])
+            out = self.run_tool("--undo")
+            self.assertIn("put back", out)
+            for rel, data in self.files.items():
+                self.assertEqual((r / rel).read_bytes(), data, rel)
+            self.run_tool()
+
     def test_undo_after_rhino_update(self):
         r = self.rhino()
         self.run_tool()

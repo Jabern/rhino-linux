@@ -1438,11 +1438,16 @@ class Window(Adw.ApplicationWindow):
         # paths as arguments, never pasted into the script: a prefix may hold " or $.
         # Repair also puts back Rhino's own .NET assemblies if they were precompiled
         # (Prepare for a smooth start precompiles them again).
-        script = ('deploy=$1 wine=$2 precompile=$3; shift 3; while [ $# -gt 0 ]; do '
+        # The busy check comes before the undo, which swaps Rhino's assemblies; a failed
+        # undo still lets the rest of the repair run, then the repair reports a failure.
+        script = ('deploy=$1 wine=$2 precompile=$3; . "$4"; shift 4; rc=0; while [ $# -gt 0 ]; do '
+                  'if [ -d "$1/drive_c" ] && rhino_prefix_busy "$1" "$wine"; then '
+                  'echo "Rhino is running in $1. Save your work, close Rhino, then try again." >&2; exit 3; fi; '
                   'if [ "$2" != 7 ] && [ -d "$1/drive_c" ]; then '
-                  'python3 "$precompile" --prefix "$1" --version "$2" --undo || true; fi; '
-                  '"$deploy" --prefix "$1" --wine "$wine" --version "$2" || exit; shift 2; done')
-        argv = ["bash", "-c", script, "bash", deploy, wine_path(), precompile]
+                  'python3 "$precompile" --prefix "$1" --version "$2" --undo || rc=1; fi; '
+                  '"$deploy" --prefix "$1" --wine "$wine" --version "$2" || exit; shift 2; done; exit $rc')
+        argv = ["bash", "-c", script, "bash", deploy, wine_path(), precompile,
+                os.path.join(REPO_DIR, "tools", "rhino-versions.sh")]
         for v in versions:
             argv += [prefix_for(v), v]
         names = " and ".join(rhino_name(v) for v in versions) or "Rhino"

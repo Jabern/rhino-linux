@@ -25,11 +25,18 @@ SKIP_PREFIX = ".rhino-linux-"   # our backup and work folders
 
 
 def kind(path):
-    """'IL', 'R2R', 'native' or None (not a PE file)."""
+    """'IL', 'R2R', 'native' or None (not a PE file, or one cut short)."""
     try:
         b = path.read_bytes()
     except OSError:
         return None
+    try:
+        return _kind(b)
+    except (struct.error, IndexError):
+        return None
+
+
+def _kind(b):
     if b[:2] != b"MZ" or len(b) < 0x40:
         return None
     pe = struct.unpack_from("<I", b, 0x3C)[0]
