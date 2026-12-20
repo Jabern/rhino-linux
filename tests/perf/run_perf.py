@@ -19,6 +19,13 @@ import run as wv  # the hidden screen and startup-command helpers
 SCRIPT = r"C:\users\Public\perftest\rhino_perf.py"
 
 
+def rhino_running(rhino):
+    # The launcher execs Wine, so Rhino.exe is this child process itself. Until it is
+    # reaped it stays a zombie that pgrep still finds, so poll it first.
+    rhino.poll()
+    return subprocess.run(["pgrep", "-x", "Rhino.exe"], capture_output=True).returncode == 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", default="9", choices=["8", "9"])
@@ -92,11 +99,10 @@ def main():
             summary.update(r)
             # closing: from RhinoApp.Exit to the last Rhino.exe gone
             t_end = time.time() + a.close_wait
-            while time.time() < t_end and subprocess.run(["pgrep", "-x", "Rhino.exe"],
-                                                         capture_output=True).returncode == 0:
+            while time.time() < t_end and rhino_running(rhino):
                 time.sleep(0.2)
             summary["close_s"] = round(time.time() - r["exit_at"], 1)
-            if subprocess.run(["pgrep", "-x", "Rhino.exe"], capture_output=True).returncode == 0:
+            if rhino_running(rhino):
                 summary["close_s"] = "over %d" % a.close_wait
                 wv.screenshot(env, out / "close-hang.png")
     finally:
