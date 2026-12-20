@@ -29,6 +29,7 @@ def main():
     ap.add_argument("--cold", action="store_true")
     ap.add_argument("--label", default="run")
     ap.add_argument("--timeout", type=int, default=600)
+    ap.add_argument("--close-wait", type=int, default=120, help="seconds to wait for Rhino to close")
     a = ap.parse_args()
 
     if subprocess.run(["pgrep", "-x", "Rhino.exe"], capture_output=True).returncode == 0:
@@ -90,13 +91,13 @@ def main():
             r = json.loads(result.read_text())
             summary.update(r)
             # closing: from RhinoApp.Exit to the last Rhino.exe gone
-            t_end = time.time() + 120
+            t_end = time.time() + a.close_wait
             while time.time() < t_end and subprocess.run(["pgrep", "-x", "Rhino.exe"],
                                                          capture_output=True).returncode == 0:
                 time.sleep(0.2)
             summary["close_s"] = round(time.time() - r["exit_at"], 1)
             if subprocess.run(["pgrep", "-x", "Rhino.exe"], capture_output=True).returncode == 0:
-                summary["close_s"] = "over 120"
+                summary["close_s"] = "over %d" % a.close_wait
                 wv.screenshot(env, out / "close-hang.png")
     finally:
         settings_file.write_bytes(settings_text)
