@@ -174,6 +174,15 @@ def main():
                                                                 capture_output=True).returncode == 0:
                 summary["error"] = "Rhino exited"
                 break
+            # "Your license is or was in use on <this computer>. Keep using Rhino here?":
+            # Cloud Zoo asks when another prefix used the license last; Yes is the default.
+            lic = subprocess.run(["xdotool", "search", "--name", "^Licensing$"], env=env,
+                                 capture_output=True, text=True).stdout.split()
+            if lic:
+                subprocess.run(["xdotool", "windowactivate", "--sync", lic[0], "key", "Return"],
+                               env=env, capture_output=True)
+                summary["license_prompt"] = "answered Yes"
+                time.sleep(3)
             for step in list(pending):
                 if (tdir / ("step-%s.ready" % step)).exists():
                     png = out / ("%s.png" % step)
