@@ -82,6 +82,7 @@ rhino-linux                 # the newest installed Rhino
 rhino-linux model.3dm       # open a model
 rhino-linux --version 8     # a given version (rhino-7, rhino-8, rhino-9 do the same)
 rhino-linux --stop          # close every Rhino that is running
+rhino-linux --version 9 --prepare   # compile shaders and .NET code ahead (see below)
 ```
 
 With the Flatpak, the same commands are
@@ -190,6 +191,13 @@ too. The Flatpak keeps Rhino and its Windows environments in
   sign-in.
 - **Rhino hangs at its start screen** on a computer with several graphics cards:
   choose the card your monitor is connected to under **Graphics card**.
+- **Rhino pauses the first time it draws a display mode or a new kind of object**,
+  for example after installing Rhino or updating the graphics driver: the driver is
+  compiling shaders, once. **Prepare for a smooth start** in the app (it also asks
+  after installing Rhino), or `rhino-linux --version N --prepare`, has Rhino open by
+  itself, draw each display mode and close, so this happens ahead. For Rhino 8 and 9
+  it also precompiles Rhino's .NET code with Microsoft's crossgen2 (downloaded once,
+  about 12 MB); `--prepare=shaders` skips that.
 - **Rhino is stuck or won't open again**: **Close Rhino** in the app, or
   `rhino-linux --stop`.
 - **Cloud Zoo sign-in doesn't come back to Rhino**: start Rhino with

@@ -50,6 +50,10 @@ MILESTONES = [
     # install.sh's step 4 comes before it launches the Rhino installer
     (re.compile(r"\[Step 4/4\]"), 0.60, "Checking the installation"),
     (re.compile(r"Launching Rhino Installer"), 0.62, "Installing Rhino — this takes a few minutes"),
+    # rhino-linux --prepare
+    (re.compile(r"downloading Microsoft's crossgen2"), 0.05, "Downloading Microsoft's .NET compiler"),
+    (re.compile(r"precompiling Rhino \d's \.NET"), 0.10, "Precompiling Rhino's .NET code"),
+    (re.compile(r"opens, draws each display mode"), 0.50, "Compiling shaders: Rhino opens and closes by itself"),
 ]
 
 
@@ -692,16 +696,55 @@ class Window(Adw.ApplicationWindow):
     def install_done(self, ok, detail):
         v = self.install_version
         if ok and v in installed_versions():
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
-            box.append(Adw.StatusPage(icon_name="object-select-symbolic", title=f"{rhino_name(v)} is ready",
-                                      description="You'll also find Rhino in your applications menu. "
-                                                  "The first start asks you to sign in with your Rhino account."))
-            open_btn = self.pill(f"Open {rhino_name(v)}")
-            open_btn.connect("clicked", lambda *_: self.on_open_rhino(v))
-            box.append(open_btn)
-            self.nav.replace([self.home_page(), self.page("Done", box, "done")])
+            self.ask_prepare([v], lambda: self.show_ready(v))
         else:
             self.show_failure("The installation did not finish", detail)
+
+    def ask_prepare(self, versions, then):
+        """Offer rhino-linux --prepare: shaders (and .NET for Rhino 8 and 9) compiled
+        now, so the first draw in each display mode doesn't stall Rhino."""
+        all_names = [rhino_name(v) for v in versions]
+        names = all_names[0] if len(all_names) == 1 else ", ".join(all_names[:-1]) + " and " + all_names[-1]
+        does = ("opens once by itself, draws each display mode and closes" if len(versions) == 1 else
+                "each open once by themselves, draw each display mode and close")
+        body = f"{names} {does}, so your graphics driver compiles its shaders now instead of while you work. "
+        if any(v != "7" for v in versions):
+            body += ("Rhino's .NET code is precompiled too (Microsoft's compiler is downloaded once, "
+                     "about 12 MB). ")
+        body += "This takes a few minutes. If Rhino asks you to sign in, sign in."
+        dialog = Adw.AlertDialog(heading="Prepare Rhino for a smooth start?", body=body)
+        dialog.add_response("skip", "Not now")
+        dialog.add_response("prepare", "Prepare")
+        dialog.set_response_appearance("prepare", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("prepare")
+        dialog.set_close_response("skip")
+
+        def answered(_dlg, response):
+            if response != "prepare":
+                then()
+                return
+            script = ('st=0; for v in "$@"; do "$0" --version "$v" --prepare || st=1; done; exit $st')
+            self.run_script(f"Preparing {names}", ["sh", "-c", script, launcher(), *versions],
+                            lambda ok, detail: self.prepare_done(ok, then))
+        dialog.connect("response", answered)
+        dialog.present(self)
+
+    def prepare_done(self, ok, then):
+        then()
+        self.toast("Rhino is prepared" if ok else "Preparing didn't finish; Rhino works as before")
+
+    def on_prepare(self, *_):
+        self.ask_prepare(installed_versions(), lambda: self.nav.replace([self.home_page()]))
+
+    def show_ready(self, v):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
+        box.append(Adw.StatusPage(icon_name="object-select-symbolic", title=f"{rhino_name(v)} is ready",
+                                  description="You'll also find Rhino in your applications menu. "
+                                              "The first start asks you to sign in with your Rhino account."))
+        open_btn = self.pill(f"Open {rhino_name(v)}")
+        open_btn.connect("clicked", lambda *_: self.on_open_rhino(v))
+        box.append(open_btn)
+        self.nav.replace([self.home_page(), self.page("Done", box, "done")])
 
     def show_failure(self, title, detail):
         dialog = Adw.AlertDialog(heading=title,
@@ -763,6 +806,8 @@ class Window(Adw.ApplicationWindow):
         group = Adw.PreferencesGroup(title="Maintenance")
         for title, subtitle, icon, cb in (
             ("Check for updates", "Get the newest fixes for Rhino on Linux", "software-update-available-symbolic", self.on_update),
+            ("Prepare for a smooth start", "Compile shaders and .NET code now instead of while you work, "
+             "for example after a graphics driver update", "media-playback-start-symbolic", self.on_prepare),
             ("Repair", "Restore the settings Rhino needs, keeping your files and sign-in", "applications-engineering-symbolic", self.on_repair),
             ("Rhino is stuck", "Close every part of Rhino that is still running", "process-stop-symbolic", self.on_stop),
             ("Uninstall", "Remove Rhino and everything this app installed", "user-trash-symbolic", self.on_uninstall),

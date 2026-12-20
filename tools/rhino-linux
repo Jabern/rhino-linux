@@ -50,7 +50,7 @@ case "$(basename "$0")" in
     rhino-9) NAME_VERSION=9 ;;
 esac
 SELF="$0" ORIG_ARGS=("$@")
-STOP=0 FRESH=0
+STOP=0 FRESH=0 PREPARE=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --version)
@@ -59,6 +59,8 @@ while [ $# -gt 0 ]; do
         --version=*) REQ_VERSION="${1#--version=}"; shift ;;
         --fresh) FRESH=1; shift ;;
         --stop) STOP=1; shift ;;
+        --prepare) PREPARE="dotnet shaders"; shift ;;
+        --prepare=*) PREPARE="${1#--prepare=}"; PREPARE="${PREPARE//,/ }"; shift ;;
         -h|--help)
             echo "Usage: rhino-linux [OPTIONS] [file.3dm ...]"
             echo ""
@@ -67,6 +69,9 @@ while [ $# -gt 0 ]; do
             echo "  --version N      Open Rhino N (7, 8 or 9); default: the newest installed"
             echo "  --fresh          Restart wineserver before launch (fixes Cloud Zoo port 1717)"
             echo "  --stop           Stop Rhino: the version given, or every installed version"
+            echo "  --prepare[=dotnet,shaders]  Precompile Rhino's .NET code (Rhino 8 and 9) and let"
+            echo "                   the graphics driver compile its shaders (Rhino opens, draws"
+            echo "                   each display mode and closes), for a smoother first use"
             echo ""
             echo "Installed: $(rhino_installed_versions | sed 's/^/Rhino /' | paste -sd, - | sed 's/,/, /g')"
             echo ""
@@ -681,5 +686,108 @@ EOF
     done
 fi
 
+# Rhino reads /runscript="..." from its raw command line, and Wine quotes an argument
+# with spaces in a way Rhino doesn't parse, so a batch file starts Rhino with it.
+rhino_write_start_bat() {
+    local macro="$1" a; shift
+    {
+        printf '@"C:\\Program Files\\%s\\System\\Rhino.exe" /runscript="%s"' "$RHINO_NAME" "${macro//\"/}"
+        for a in "$@"; do printf ' "%s"' "$a"; done
+        printf '\r\n'
+    } > "$WINEPREFIX/drive_c/users/Public/rhino-linux-start.bat"
+}
+
+rhino_run_with_script() {
+    local macro="$1"; shift
+    rhino_write_start_bat "$macro" "$@"
+    "$WINE_BIN" cmd /c 'C:\users\Public\rhino-linux-start.bat'
+    "$WINESERVER_BIN" -w 2>/dev/null || true   # cmd may return before Rhino has closed
+    rm -f "$WINEPREFIX/drive_c/users/Public/rhino-linux-start.bat"
+}
+
+# Rhino 8 and 9's .NET assemblies precompiled with Microsoft's crossgen2 for the
+# prefix's .NET runtime (downloaded once from NuGet, about 12 MB, kept in the cache).
+rhino_precompile_dotnet() {
+    local prefix="$1" major="$2" pf runtime cache tool pkg tmp
+    pf="$prefix/drive_c/Program Files"
+    runtime="$(ls "$pf/dotnet/shared/Microsoft.NETCore.App" 2>/dev/null | sort -V | tail -n 1)"
+    if [ -z "$runtime" ]; then
+        echo "rhino-linux: no .NET runtime in the prefix; nothing to precompile" >&2; return 1
+    fi
+    if [ "$(uname -m)" != x86_64 ]; then
+        echo "rhino-linux: precompiling .NET needs an x86_64 computer" >&2; return 1
+    fi
+    tool="$(find_asset rhino-precompile.py)"
+    [ -n "$tool" ] || { echo "rhino-linux: rhino-precompile.py not found" >&2; return 1; }
+    cache="${XDG_CACHE_HOME:-$HOME/.cache}/rhino-linux/crossgen2/$runtime"
+    if [ ! -x "$cache/tools/crossgen2" ]; then
+        echo "rhino-linux: downloading Microsoft's crossgen2 $runtime (about 12 MB)"
+        pkg="https://www.nuget.org/api/v2/package/microsoft.netcore.app.crossgen2.linux-x64/$runtime"
+        tmp="$(mktemp -d)"
+        if ! { curl -fsSL --retry 3 -o "$tmp/crossgen2.nupkg" "$pkg" 2>/dev/null ||
+               wget -q -O "$tmp/crossgen2.nupkg" "$pkg"; } ||
+           ! python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
+                "$tmp/crossgen2.nupkg" "$tmp/pkg" || [ ! -f "$tmp/pkg/tools/crossgen2" ]; then
+            rm -rf "$tmp"
+            echo "rhino-linux: could not download crossgen2 $runtime" >&2; return 1
+        fi
+        mkdir -p "$(dirname "$cache")"; rm -rf "$cache"
+        mv "$tmp/pkg" "$cache"; rm -rf "$tmp"
+        chmod +x "$cache/tools/crossgen2"
+    fi
+    echo "rhino-linux: precompiling Rhino $major's .NET code for .NET $runtime"
+    python3 "$tool" --prefix "$prefix" --version "$major" --crossgen2 "$cache/tools/crossgen2"
+}
+
+# --prepare: .NET first (no Rhino running), then Rhino once with the warm-up script.
+if [ -n "$PREPARE" ]; then
+    for pid in $(pgrep -x Rhino.exe); do
+        if tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | grep -qxF "WINEPREFIX=$WINEPREFIX"; then
+            echo "rhino-linux: Rhino $RHINO_MAJOR is running; close it, then prepare again" >&2
+            exit 1
+        fi
+    done
+    "$WINESERVER_BIN" -w 2>/dev/null || true   # the prefix update's wineserver, before files change
+    prep_status=0
+    if [[ " $PREPARE " == *" dotnet "* ]]; then
+        if [ "$RHINO_MAJOR" = 7 ]; then
+            echo "rhino-linux: Rhino 7's installer already precompiles its .NET code (NGen)"
+        else
+            rhino_precompile_dotnet "$WINEPREFIX" "$RHINO_MAJOR" || prep_status=1
+        fi
+    fi
+    if [[ " $PREPARE " == *" shaders "* ]]; then
+        warm="$(find_asset rhino-warmup.py)"
+        done_file="$WINEPREFIX/drive_c/users/Public/rhino-linux-warmup.done"
+        if [ -z "$warm" ]; then
+            echo "rhino-linux: rhino-warmup.py not found" >&2; prep_status=1
+        else
+            cp -f "$warm" "$WINEPREFIX/drive_c/users/Public/rhino-linux-warmup.py"
+            rm -f "$done_file"
+            case "$RHINO_MAJOR" in
+                9) RHINO_RUNSCRIPT='_-ScriptEditor _Run C:\users\Public\rhino-linux-warmup.py' ;;
+                *) RHINO_RUNSCRIPT='_-RunPythonScript C:\users\Public\rhino-linux-warmup.py' ;;
+            esac
+            echo "rhino-linux: Rhino $RHINO_MAJOR opens, draws each display mode once and closes;"
+            echo "rhino-linux: sign in if it asks"
+            ( cd "$RHINO_DIR" && rhino_run_with_script "$RHINO_RUNSCRIPT" "${args[@]}" )
+            if [ -f "$done_file" ]; then
+                echo "rhino-linux: shaders compiled:"; sed 's/^/  /' "$done_file"
+            else
+                echo "rhino-linux: the warm-up did not finish (Rhino closed before it ran)" >&2; prep_status=1
+            fi
+            rm -f "$WINEPREFIX/drive_c/users/Public/rhino-linux-warmup.py"
+        fi
+    fi
+    exit $prep_status
+fi
+
 cd "$RHINO_DIR"
+# RHINO_RUNSCRIPT="<Rhino command macro>": run it once Rhino has started (the shader
+# warm-up uses it). Rhino reads /runscript="..." from its raw command line, and Wine
+# quotes an argument with spaces in a way Rhino doesn't parse, so a batch file passes it.
+if [ -n "${RHINO_RUNSCRIPT:-}" ]; then
+    rhino_write_start_bat "$RHINO_RUNSCRIPT" "${args[@]}"
+    exec "$WINE_BIN" cmd /c 'C:\users\Public\rhino-linux-start.bat'
+fi
 exec "$WINE_BIN" "C:\\Program Files\\$RHINO_NAME\\System\\Rhino.exe" "${args[@]}"
