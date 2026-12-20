@@ -6,13 +6,38 @@ its old ancestor when it or one of its ancestors got another parent, and lost it
 when that ancestor's X window was destroyed: a WebView in a Rhino panel went
 blank when the panel was docked or floated. Its X window now follows to the new
 nearest X parent, and waits in the dummy parent while the old one goes.
-From WebView2-Linux's wine-patches/0001 (f2de1d2).
+v2: the X window of such a child also got a ReparentNotify when we moved it,
+and Wine took its new X parent, a top-level window of ours, for a host window
+to watch: that window then got only StructureNotify events, so after a web
+panel was docked or floated it took no keys or clicks. ReparentNotify now
+ignores child X windows; a failed XReparentWindow is caught (after an XSync),
+logged and tried again at the next sync; and the X parent is cleared when the X window goes and for a
+top-level window, so a child that became top-level watches its frame again.
+From WebView2-Linux's wine-patches/0001 (47b8879).
 ---
+diff --git a/dlls/winex11.drv/event.c b/dlls/winex11.drv/event.c
+index 709f2d40..68a0befa 100644
+--- a/dlls/winex11.drv/event.c
++++ b/dlls/winex11.drv/event.c
+@@ -946,6 +946,13 @@ static BOOL X11DRV_ReparentNotify( HWND hwnd, XEvent *xev )
+     struct x11drv_win_data *data;
+ 
+     if (!(data = get_win_data( hwnd ))) return FALSE;
++    if (data->x11_parent)
++    {
++        /* the X window of a child window, which we moved ourselves: its X parent is a window
++         * of ours, not a host window to watch, and watching it would take its events */
++        release_win_data( data );
++        return TRUE;
++    }
+     set_window_parent( data, event->parent );
+ 
+     if (!data->embedded)
 diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
-index bd9fa684..69a06a15 100644
+index b99ba65d..5b314621 100644
 --- a/dlls/winex11.drv/window.c
 +++ b/dlls/winex11.drv/window.c
-@@ -2570,11 +2570,23 @@ static POINT get_x11_child_position( HWND hwnd )
+@@ -2590,11 +2590,31 @@ static POINT get_x11_child_position( HWND hwnd )
      return pos;
  }
  
@@ -29,8 +54,16 @@ index bd9fa684..69a06a15 100644
 +    {
 +        TRACE( "win %p/%lx moving to X parent %lx at %d,%d\n", data->hwnd, data->whole_window, parent,
 +               (int)pos.x, (int)pos.y );
++        X11DRV_expect_error( data->display, host_window_error, NULL );
 +        XReparentWindow( data->display, data->whole_window, parent, pos.x, pos.y );
 +        XRaiseWindow( data->display, data->whole_window );
++        XSync( data->display, False );
++        if (X11DRV_check_error())
++        {
++            /* left where it was: the next sync tries again */
++            WARN( "win %p/%lx could not move to %lx\n", data->hwnd, data->whole_window, parent );
++            return;
++        }
 +        data->x11_parent = parent;
 +        data->child_pos = pos;
 +        return;
@@ -38,7 +71,7 @@ index bd9fa684..69a06a15 100644
      if (pos.x == data->child_pos.x && pos.y == data->child_pos.y) return;
      TRACE( "win %p/%lx moving to %d,%d\n", data->hwnd, data->whole_window, (int)pos.x, (int)pos.y );
      XMoveWindow( data->display, data->whole_window, pos.x, pos.y );
-@@ -2622,6 +2634,40 @@ static void sync_x11_child_clip( struct x11drv_win_data *data )
+@@ -2656,6 +2676,40 @@ static void sync_x11_child_clip( struct x11drv_win_data *data )
  #endif
  }
  
@@ -79,20 +112,26 @@ index bd9fa684..69a06a15 100644
  /* X child windows don't follow when a window between them and their X parent moves,
   * or when their X parent's visible rect moves within its window, and their clipping
   * changes when an ancestor is resized; have the threads owning the X windows below
-@@ -2699,7 +2745,11 @@ void create_whole_window( struct x11drv_win_data *data )
+@@ -2733,8 +2787,16 @@ void create_whole_window( struct x11drv_win_data *data )
      if (!(cy = data->rects.visible.bottom - data->rects.visible.top)) cy = 1;
      else if (cy > 65535) cy = 65535;
  
 -    if (is_child) data->child_pos = pos = get_x11_child_position( data->hwnd );
+-    else pos = virtual_screen_to_root( data->rects.visible.left, data->rects.visible.top );
 +    if (is_child)
 +    {
 +        data->child_pos = pos = get_x11_child_position( data->hwnd );
 +        data->x11_parent = parent_window;
 +    }
-     else pos = virtual_screen_to_root( data->rects.visible.left, data->rects.visible.top );
++    else
++    {
++        pos = virtual_screen_to_root( data->rects.visible.left, data->rects.visible.top );
++        data->x11_parent = 0;   /* a top-level: its X parent is the window manager's */
++    }
      data->whole_window = XCreateWindow( data->display, parent_window, pos.x, pos.y,
                                          cx, cy, 0, data->vis.depth, InputOutput,
-@@ -2763,6 +2813,8 @@ static void destroy_whole_window( struct x11drv_win_data *data, BOOL already_des
+                                         data->vis.visual, mask, &attr );
+@@ -2797,6 +2859,8 @@ static void destroy_whole_window( struct x11drv_win_data *data, BOOL already_des
          /* the offscreen client windows outlive whole_window, put them back in the next one */
          if (data->offscreen_parent && !already_destroyed)
              XReparentWindow( gdi_display, data->offscreen_parent, get_dummy_parent(), 0, 0 );
@@ -101,7 +140,15 @@ index bd9fa684..69a06a15 100644
          else if (already_destroyed) data->offscreen_parent = 0;
          XDeleteContext( data->display, data->whole_window, winContext );
          if (!already_destroyed)
-@@ -3459,13 +3511,19 @@ void X11DRV_SetParent( HWND hwnd, HWND parent, HWND old_parent )
+@@ -2807,6 +2871,7 @@ static void destroy_whole_window( struct x11drv_win_data *data, BOOL already_des
+     }
+     if (data->whole_colormap) XFreeColormap( data->display, data->whole_colormap );
+     data->whole_window = data->client_window = 0;
++    data->x11_parent = 0;
+     data->whole_colormap = 0;
+     data->managed = FALSE;
+ 
+@@ -3502,13 +3567,19 @@ void X11DRV_SetParent( HWND hwnd, HWND parent, HWND old_parent )
              /* destroy the old X windows */
              destroy_whole_window( data, FALSE );
          }
@@ -122,10 +169,10 @@ index bd9fa684..69a06a15 100644
  
  
 diff --git a/dlls/winex11.drv/x11drv.h b/dlls/winex11.drv/x11drv.h
-index 092ee751..7e5032f3 100644
+index 07f66b54..880a2092 100644
 --- a/dlls/winex11.drv/x11drv.h
 +++ b/dlls/winex11.drv/x11drv.h
-@@ -693,6 +693,7 @@ struct x11drv_win_data
+@@ -695,6 +695,7 @@ struct x11drv_win_data
      struct window_rects rects;  /* window rects in monitor DPI, relative to parent client area */
      struct host_window *parent; /* the host window parent, frame or embedder, NULL if root_window */
      POINT       child_pos;      /* position of a child window's whole_window in its X parent */

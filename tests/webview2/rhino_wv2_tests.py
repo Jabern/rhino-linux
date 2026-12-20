@@ -419,6 +419,112 @@ def _():
     return "seconds per open: %r" % times
 
 
+class InputForm(object):
+    """A form with a text box and a button above its content, to see that X key and button
+    events still reach it: run.py presses a key in it and clicks the button at each step."""
+    def __init__(self, title, content=None):
+        self.title, self.clicks = title, [0]
+        self.text, self.keys = ef.TextBox(Width=300), []
+        self.text.KeyDown += lambda s, e: self.keys.append(e.KeyChar)
+        self.button = ef.Button(Text="Click", Width=200, Height=60)
+        self.button.Click += lambda s, e: self.clicks.__setitem__(0, self.clicks[0] + 1)
+        top = ef.StackLayout(Orientation=ef.Orientation.Horizontal, Spacing=20, Padding=ed.Padding(20))
+        top.Items.Add(ef.StackLayoutItem(self.button))
+        top.Items.Add(ef.StackLayoutItem(self.text))
+        layout = ef.TableLayout()
+        layout.Rows.Add(ef.TableRow(ef.TableCell(top)))
+        row = ef.TableRow(ef.TableCell(content or ef.Panel()))
+        row.ScaleHeight = True
+        layout.Rows.Add(row)
+        self.form = ef.Form(Title=title, ClientSize=ed.Size(900, 650), Content=layout)
+        self.form.Show()
+
+    def check_input(self, step, need=(True, True)):
+        """Has run.py press a key in the text box and click the button. The window's X event
+        mask must select key and button events; the key and the click must arrive where
+        need says so. Returns (key came, click came, text)."""
+        self.text.Text = ""
+        self.clicks[0] = 0
+        del self.keys[:]
+        self.form.BringToFront()
+        self.text.Focus()
+        pump_until(lambda: False, 1)
+        for f in ("ready", "done"):
+            p = os.path.join(DIR, "input-%s.%s" % (step, f))
+            if os.path.exists(p):
+                os.remove(p)
+        # screen coordinates, the X root window's at 96 dpi as on the test screen
+        loc = self.button.PointToScreen(ed.PointF(self.button.Width / 2.0, self.button.Height / 2.0))
+        ready = os.path.join(DIR, "input-%s.ready" % step)
+        with open(ready + ".tmp", "w") as f:
+            json.dump({"title": self.title, "x": int(loc.X), "y": int(loc.Y)}, f)
+        os.rename(ready + ".tmp", ready)
+        done = os.path.join(DIR, "input-%s.done" % step)
+        assert pump_until(lambda: os.path.exists(done), 60), "run.py never sent the input"
+        pump_until(lambda: self.clicks[0] > 0 and "w" in self.keys, 5)
+        sent = json.load(open(done))
+        assert sent.get("window"), "run.py found no X window titled %r (visible %s); X windows:\n%s" % (
+            self.title, self.form.Visible, sent.get("tree"))
+        key, click = "w" in self.keys, self.clicks[0] > 0
+        text = "%s: key %s, click %s, X event mask %s" % (step, "came" if key else "lost",
+                                                         "came" if click else "lost", sent.get("mask"))
+        assert sent.get("keys") and sent.get("buttons") and (key or not need[0]) and (click or not need[1]), text
+        return key, click, text
+
+
+@test("dock and float: windows a WebView moves into still take keys and clicks")
+def _():
+    # As Rhino docks a panel: the window holding a WebView becomes a child of another
+    # window, then a top-level window again. Each time the WebView's X window moves to
+    # the X window of its new top-level window (patch 38), which must keep its input.
+    import ctypes
+    user32 = ctypes.windll.user32
+    GWL_STYLE, WS_CHILD, WS_POPUP, WS_CAPTION, WS_THICKFRAME = -16, 0x40000000, 0x80000000, 0xC00000, 0x40000
+    user32.GetWindowLongW.restype = ctypes.c_long
+    signed = lambda v: ctypes.c_long(v - (1 << 32) if v >= 1 << 31 else v)
+    wv = ef.WebView()
+    loaded = []
+    wv.DocumentLoaded += lambda s, e: loaded.append(1)
+    src = dst = h = style = None
+    docked = [False]
+    masks = []
+    try:
+        src = InputForm("WV2 dock source", wv)
+        wv.LoadHtml("<title>dock</title><body style='background:#36c'><h1>docked WebView</h1></body>")
+        assert pump_until(lambda: loaded, 60), "DocumentLoaded never came"
+        dst = InputForm("WV2 dock target")
+        # Before docking: what reaches a form here at all. Rhino 9 delivers no input to forms
+        # while the Script Editor runs this script, so there only the X event masks are checked.
+        k, c, t = src.check_input("before", need=(False, False))
+        masks.append(t)
+        need = (k, c)
+        h, host = ctypes.c_void_p(int(src.form.NativeHandle.ToInt64())), ctypes.c_void_p(
+            int(dst.form.NativeHandle.ToInt64()))
+        style = user32.GetWindowLongW(h, GWL_STYLE) & 0xFFFFFFFF
+        user32.SetWindowLongW(h, GWL_STYLE, signed((style & ~(WS_POPUP | WS_CAPTION | WS_THICKFRAME)) | WS_CHILD))
+        docked[0] = True
+        assert user32.SetParent(h, host), "SetParent into the target failed"
+        user32.SetWindowPos(h, None, 0, 120, 880, 500, 0x0040 | 0x0004)  # SWP_SHOWWINDOW | SWP_NOZORDER
+        pump_until(lambda: False, 2)
+        masks.append(dst.check_input("docked", need)[2])
+        # the style first, so Wine sees a top-level style when it makes the X window
+        user32.SetWindowLongW(h, GWL_STYLE, signed(style))
+        user32.SetParent(h, None)
+        docked[0] = False
+        user32.SetWindowPos(h, None, 100, 100, 900, 700, 0x0040 | 0x0004 | 0x0020)  # | SWP_FRAMECHANGED
+        pump_until(lambda: False, 2)
+        masks.append(src.check_input("floated", need)[2])
+        assert wv.ExecuteScript("return document.title") == "dock", "the WebView lost its page"
+    finally:
+        if docked[0]:  # a failed docked step: make it a top-level form again before closing
+            user32.SetWindowLongW(h, GWL_STYLE, signed(style))
+            user32.SetParent(h, None)
+        for f in (src, dst):
+            if f:
+                f.form.Close()
+    return "; ".join(masks)
+
+
 save(done=True)
 
 # UI steps: Rhino's own web panels, opened by their commands; run.py takes a screenshot

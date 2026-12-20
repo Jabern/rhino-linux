@@ -7,6 +7,8 @@ from the environment).
   x.py shot FILE       the screen as the windows stack: each top-level window's pixels pasted
                        bottom to top (there is no GNOME Shell here to take a screenshot)
   x.py win ID FILE     one window's pixels
+  x.py mask TITLE      the mapped client titled exactly TITLE and the X events selected on it
+                       by all clients: Wine selects KeyPress and ButtonPress on its windows
 """
 import os, sys, time
 from PIL import Image
@@ -104,6 +106,14 @@ def win(wid, path):
     print(path)
 
 
+def mask(title):
+    for w, a, g, c in toplevels():
+        if c is not None and name(c) == title:
+            print(f"0x{c.id:08x} 0x{c.get_attributes().all_event_masks:x}")
+            return 0
+    return 1
+
+
 cmd = sys.argv[1]
 if cmd == "tree":
     tree()
@@ -113,3 +123,5 @@ elif cmd == "shot":
     shot(sys.argv[2])
 elif cmd == "win":
     win(sys.argv[2], sys.argv[3])
+elif cmd == "mask":
+    sys.exit(mask(sys.argv[2]))

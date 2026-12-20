@@ -36,6 +36,7 @@ Eto's `WebView`, the control Rhino's panels use, and its `CoreWebView2`:
 | document script | `AddScriptToExecuteOnDocumentCreatedAsync` runs on new pages |
 | capture | `CapturePreviewAsync` returns a picture |
 | close and reopen | three WebViews opened and closed in a row |
+| dock and float | a form holding a WebView is made a child of another form (as Rhino docks a panel), then a top-level form again; before, docked and floated, the form it is in must still select key and button events on its X window, and get a key press and a click sent by `run.py` with `xdotool` if they reached it before docking (Rhino 8; Rhino 9 delivers no input to forms while its Script Editor runs the tests, so there only the event masks are checked). Fails with 1.5.38's patch 38 (v1) |
 
 Then it opens Rhino's own web panels, the **Script Editor**, **Command Help** and
 the **Web Browser** panel, and `run.py` takes a screenshot of each. It also checks
@@ -45,6 +46,11 @@ Rhino wrote no crash log.
 Results go to `out/rhino<version>-<mode>/`: `summary.json`, the screenshots,
 `capture.png`, Rhino's log and, for WebView2-Linux, `wv2host.log`. Look at the
 screenshots: a panel that opens but stays empty passes the other checks.
+
+On the hidden screen mutter takes the X focus back after each key, and its pointer
+clicks don't reach Wine: `run.py` activates the window before each of its (up to three) key presses, and sends
+the click to the window (`xdotool click --window`), which X delivers only when the
+window selects button events, as for a real click.
 
 Not covered: signing in to a Rhino account (it needs a real account), printing,
 and Rhino 9's RhinoAI panel.

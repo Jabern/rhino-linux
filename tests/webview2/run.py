@@ -52,6 +52,48 @@ def screenshot(env, png):
     subprocess.run([sys.executable, str(HERE / "xshot.py"), "shot", str(png)], env=env, capture_output=True)
 
 
+def send_input(env, ready, out):
+    """An input step of the test script: presses "w" (up to three times) in the window it names and clicks at the
+    point it gives, with X events, and notes the window's X event mask. On the hidden screen
+    mutter takes the X focus back after a key and its pointer clicks don't reach Wine, so the
+    window is activated for the key and the click is sent to the window (XSendEvent, which X
+    delivers only if the window selects ButtonPress, as the real click would need)."""
+    want = json.loads(ready.read_text())
+    sent = {"window": None, "mask": None}
+    for _ in range(10):  # a window made top-level again may take a moment to be mapped
+        found = subprocess.run([sys.executable, str(HERE / "xshot.py"), "mask", want["title"]], env=env,
+                               capture_output=True, text=True).stdout.split()
+        if found:
+            break
+        time.sleep(1)
+    if found:
+        wid, m = str(int(found[0], 16)), int(found[1], 16)
+        sent["window"] = found[0]
+        sent["keys"], sent["buttons"] = bool(m & 0x1), bool(m & 0x4)  # KeyPressMask, ButtonPressMask
+        sent["mask"] = "%s (keys %s, buttons %s)" % (found[1], "yes" if m & 0x1 else "NO",
+                                                     "yes" if m & 0x4 else "NO")
+        xd = lambda *a: subprocess.run(["xdotool", *a], env=env, capture_output=True)
+        for _ in range(3):  # mutter sometimes takes the focus before the key; one "w" must arrive
+            xd("windowactivate", "--sync", wid)
+            time.sleep(0.3)
+            xd("key", "w")
+            time.sleep(0.3)
+        xd("mousemove", "--sync", str(want["x"]), str(want["y"]))
+        time.sleep(0.3)
+        xd("click", "--window", wid, "1")
+        time.sleep(1)
+        screenshot(env, out / (ready.stem + ".png"))
+    else:
+        sent["tree"] = subprocess.run([sys.executable, str(HERE / "xshot.py"), "tree"], env=env,
+                                      capture_output=True, text=True).stdout
+        screenshot(env, out / (ready.stem + ".png"))
+    done = ready.with_suffix(".done")
+    done.with_suffix(".tmp").write_text(json.dumps(sent))
+    done.with_suffix(".tmp").rename(done)
+    ready.unlink()
+    return sent
+
+
 def browser_processes(prefix, wine_dir):
     """The browser processes Rhino started: Edge's msedgewebview2.exe in this prefix
     (by its WINEPREFIX), and WebView2-Linux's wv2host from this Wine (by its program
@@ -98,10 +140,26 @@ def start_screen(out):
 
 
 def stop(proc):
+    """Stops the hidden screen's process group; mutter sometimes outlives SIGTERM and then
+    holds the screen's name, so the next run can't start its own."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+            proc.wait(10)
+        except subprocess.TimeoutExpired:
+            continue
+        except Exception:
+            pass
+        break
+    for _ in range(20):  # the group's other processes, mutter among them, may still be going
+        try:
+            os.killpg(proc.pid, 0)
+        except OSError:
+            return
+        time.sleep(0.5)
     try:
-        os.killpg(proc.pid, signal.SIGTERM)
-        proc.wait(10)
-    except Exception:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
         pass
 
 
@@ -183,6 +241,8 @@ def main():
                                env=env, capture_output=True)
                 summary["license_prompt"] = "answered Yes"
                 time.sleep(3)
+            for ready in sorted(tdir.glob("input-*.ready")):
+                summary.setdefault("input", {})[ready.stem[6:]] = send_input(env, ready, out)
             for step in list(pending):
                 if (tdir / ("step-%s.ready" % step)).exists():
                     png = out / ("%s.png" % step)
@@ -231,6 +291,8 @@ def main():
                                          str(t["detail"]).splitlines()[0][:90]))
     for step, s in summary["steps"].items():
         print("  UI   %-62s %s" % (step, s["processes"]))
+    for step, s in summary.get("input", {}).items():
+        print("  X    %-62s %s" % ("input " + step, s["mask"]))
     print("  browser processes as expected (%s only): %s" % (expect, summary["browser_ok"]))
     print("  crash log written: %s" % (summary["crash_log"] or "no"))
     ok = summary["api_done"] and not failed and summary["browser_ok"] and not summary["crash_log"] \
