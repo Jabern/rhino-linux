@@ -358,42 +358,6 @@ deploy_dxvk_from_dir() {
     return 1
 }
 
-DXVK_DEPLOYED=0
-
-if [ -n "$CUSTOM_DXVK_DIR" ] && deploy_dxvk_from_dir "$CUSTOM_DXVK_DIR"; then
-    DXVK_DEPLOYED=1
-fi
-
-if [ "$DXVK_DEPLOYED" -eq 0 ]; then
-    for candidate in \
-        "/usr/lib/dxvk/x64" \
-        "/usr/share/dxvk/x64" \
-        "/usr/lib64/dxvk" \
-        "/usr/lib/wine/dxvk/x86_64-windows" \
-        "/usr/share/dxvk/x86_64"; do
-        if deploy_dxvk_from_dir "$candidate"; then
-            DXVK_DEPLOYED=1
-            break
-        fi
-    done
-fi
-
-if [ "$DXVK_DEPLOYED" -eq 0 ] && command -v setup_dxvk.sh >/dev/null 2>&1; then
-    echo "      Running system setup_dxvk.sh install..."
-    WINEPREFIX="$TARGET_PREFIX" setup_dxvk.sh install 2>/dev/null || true
-    if is_dxvk_dll "$SYSTEM32_DIR/d3d11.dll"; then
-        DXVK_DEPLOYED=1
-    fi
-fi
-
-if [ "$DXVK_DEPLOYED" -eq 0 ] && command -v setup_dxvk >/dev/null 2>&1; then
-    echo "      Running system setup_dxvk install..."
-    WINEPREFIX="$TARGET_PREFIX" setup_dxvk install 2>/dev/null || true
-    if is_dxvk_dll "$SYSTEM32_DIR/d3d11.dll"; then
-        DXVK_DEPLOYED=1
-    fi
-fi
-
 verify_sha256() {
     local expected="$1"
     local file="$2"
@@ -407,7 +371,17 @@ verify_sha256() {
     fi
 }
 
-if [ "$DXVK_DEPLOYED" -eq 0 ] && ! is_dxvk_dll "$SYSTEM32_DIR/d3d11.dll"; then
+DXVK_DEPLOYED=0
+
+if [ -n "$CUSTOM_DXVK_DIR" ] && deploy_dxvk_from_dir "$CUSTOM_DXVK_DIR"; then
+    DXVK_DEPLOYED=1
+fi
+
+# The pinned DXVK 2.4 comes before a DXVK package on the host: Rhino is tested with 2.4,
+# and newer DXVK crashes Rhino 9 at start with WPF on the GPU (issue #16). The host's
+# DXVK is only a fallback when 2.4 can't be downloaded. It also replaces a DXVK an
+# earlier deploy took from the host; --dxvk-dir still picks any other version.
+if [ "$DXVK_DEPLOYED" -eq 0 ]; then
     echo "      Fetching pinned DXVK 2.4 release archive..."
     DXVK_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/rhino-linux"
     DXVK_TARBALL="$DXVK_CACHE_DIR/dxvk-2.4.tar.gz"
@@ -437,6 +411,43 @@ if [ "$DXVK_DEPLOYED" -eq 0 ] && ! is_dxvk_dll "$SYSTEM32_DIR/d3d11.dll"; then
             DXVK_DEPLOYED=1
         fi
         rm -rf "$temp_extract"
+    fi
+fi
+
+# Without the download (offline), a DXVK already in the prefix stays
+if [ "$DXVK_DEPLOYED" -eq 0 ] && is_dxvk_dll "$SYSTEM32_DIR/d3d11.dll"; then
+    echo "      Keeping the DXVK already in the prefix." >&2
+    DXVK_DEPLOYED=1
+fi
+
+if [ "$DXVK_DEPLOYED" -eq 0 ]; then
+    echo "      Using the host's DXVK instead (untested with Rhino)..." >&2
+    for candidate in \
+        "/usr/lib/dxvk/x64" \
+        "/usr/share/dxvk/x64" \
+        "/usr/lib64/dxvk" \
+        "/usr/lib/wine/dxvk/x86_64-windows" \
+        "/usr/share/dxvk/x86_64"; do
+        if deploy_dxvk_from_dir "$candidate"; then
+            DXVK_DEPLOYED=1
+            break
+        fi
+    done
+fi
+
+if [ "$DXVK_DEPLOYED" -eq 0 ] && command -v setup_dxvk.sh >/dev/null 2>&1; then
+    echo "      Running system setup_dxvk.sh install..."
+    WINEPREFIX="$TARGET_PREFIX" setup_dxvk.sh install 2>/dev/null || true
+    if is_dxvk_dll "$SYSTEM32_DIR/d3d11.dll"; then
+        DXVK_DEPLOYED=1
+    fi
+fi
+
+if [ "$DXVK_DEPLOYED" -eq 0 ] && command -v setup_dxvk >/dev/null 2>&1; then
+    echo "      Running system setup_dxvk install..."
+    WINEPREFIX="$TARGET_PREFIX" setup_dxvk install 2>/dev/null || true
+    if is_dxvk_dll "$SYSTEM32_DIR/d3d11.dll"; then
+        DXVK_DEPLOYED=1
     fi
 fi
 
