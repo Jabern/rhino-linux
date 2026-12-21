@@ -45,7 +45,7 @@ def pump(seconds):
 
 
 def step(name, timeout=60):
-    pump(1.5)
+    pump(4)
     open(os.path.join(DIR, "step-%s.ready" % name), "w").close()
     done = os.path.join(DIR, "step-%s.done" % name)
     end = time.time() + timeout
@@ -83,7 +83,15 @@ try:
     mv = ModelVisual3D()
     mv.Content = grp
     vp.Children.Add(mv)
-    w.Content = vp
+    if os.path.exists(os.path.join(DIR, "content-2d")):
+        # 2D only: a red rectangle, no Viewport3D
+        from System.Windows.Shapes import Rectangle
+        r = Rectangle()
+        r.Width, r.Height = 300, 200
+        r.Fill = SolidColorBrush(Color.FromRgb(220, 30, 30))
+        w.Content = r
+    else:
+        w.Content = vp
     w.Show()
     step("open")
     w.WindowState = WindowState.Maximized

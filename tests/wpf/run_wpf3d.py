@@ -46,13 +46,15 @@ def sizes_ok(steps):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--version", required=True, choices=["8", "9"])
+    ap.add_argument("--version", required=True, choices=["7", "8", "9"])
     ap.add_argument("--prefix", required=True)
     ap.add_argument("--wine")
     ap.add_argument("--d3d9", choices=["native", "builtin"], default="native")
     ap.add_argument("--wpf", choices=["hardware", "software"], default="hardware")
     ap.add_argument("--out", default=str(HERE / "out"))
     ap.add_argument("--timeout", type=int, default=600)
+    ap.add_argument("--content", choices=["3d", "2d"], default="3d",
+                    help="2d: a plain WPF rectangle instead of the Viewport3D")
     a = ap.parse_args()
 
     if subprocess.run(["pgrep", "-x", "Rhino.exe"], capture_output=True).returncode == 0:
@@ -63,7 +65,7 @@ def main():
     ws = Path(wine).with_name("wineserver")
     wineserver = str(ws if ws.exists() else Path(wine).parent / "server/wineserver")
     prefix = Path(a.prefix).resolve()
-    tag = "rhino%s-d3d9_%s-%s" % (a.version, a.d3d9, a.wpf)
+    tag = "rhino%s-d3d9_%s-%s%s" % (a.version, a.d3d9, a.wpf, "-2d" if a.content == "2d" else "")
     out = Path(a.out).resolve() / tag
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
@@ -71,7 +73,9 @@ def main():
     shutil.rmtree(tdir, ignore_errors=True)
     tdir.mkdir(parents=True)
     shutil.copy(HERE / "wpf3d_test.py", tdir)
-    run_cmd = ("_-RunPythonScript " if a.version == "8" else "_-ScriptEditor _Run ") + SCRIPT
+    if a.content == "2d":
+        (tdir / "content-2d").touch()
+    run_cmd = ("_-RunPythonScript " if a.version in ("7", "8") else "_-ScriptEditor _Run ") + SCRIPT
     crash = list(prefix.glob("drive_c/users/*/Desktop/RhinoDotNetCrash.txt"))
     crash_before = {str(c): c.stat().st_mtime for c in crash}
 
