@@ -506,6 +506,31 @@ def _():
     docked = [False]
     masks = []
 
+    def dump_windows(top, name):
+        # every window below top, with its owner, class and styles (for a page that went black)
+        from ctypes import wintypes
+        user32.GetWindowLongW.restype = ctypes.c_long
+        lines = []
+        def walk(hwnd, depth):
+            hv = ctypes.c_void_p(hwnd)  # (a plain int would go as a 32-bit int)
+            pid, cls, rc = wintypes.DWORD(), ctypes.create_unicode_buffer(256), wintypes.RECT()
+            tid = user32.GetWindowThreadProcessId(hv, ctypes.byref(pid))
+            user32.GetClassNameW(hv, cls, 256)
+            user32.GetWindowRect(hv, ctypes.byref(rc))
+            lines.append("%s%08x pid %d tid %d %-36s style %08x exstyle %08x rect %d,%d-%d,%d visible %d" % (
+                "  " * depth, hwnd or 0, pid.value, tid, cls.value,
+                user32.GetWindowLongW(hv, -16) & 0xFFFFFFFF, user32.GetWindowLongW(hv, -20) & 0xFFFFFFFF,
+                rc.left, rc.top, rc.right, rc.bottom, user32.IsWindowVisible(hv)))
+            child = user32.GetWindow(hv, 5)  # GW_CHILD
+            while child:
+                walk(child, depth + 1)
+                child = user32.GetWindow(child, 2)  # GW_HWNDNEXT
+        user32.GetWindow.restype = ctypes.c_void_p
+        user32.GetWindow.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+        walk(top.value, 0)
+        with open(os.path.join(DIR, name), "w") as f:
+            f.write("\n".join(lines) + "\n")
+
     def page_shows(form, step, px, text):
         # Edge sometimes shows a docked or floated page late, or black until its window is resized
         # (as after a re-dock, README.md): known for Edge only, and only that black
@@ -576,11 +601,19 @@ def _():
             user32.RedrawWindow(h, None, None, 0x0185)  # RDW_INVALIDATE | ERASE | ALLCHILDREN | UPDATENOW
             pump_until(lambda: False, 3)
             redrawn = dst.check_input("re-docked-redrawn", need, probe=wv, xtree=True)[3]
+            try:  # a diagnostic only
+                dump_windows(host, "windows-re-docked.txt")
+            except Exception as e:
+                masks.append("window dump failed: %s" % e)
+            user32.SetWindowPos(h, None, 1, 121, 0, 0, 0x0001 | 0x0004 | 0x0010)  # NOSIZE | NOZORDER | NOACTIVATE
+            pump_until(lambda: False, 3)
+            moved = dst.check_input("re-docked-moved", need, probe=wv)[3]
+            user32.SetWindowPos(h, None, 0, 120, 0, 0, 0x0001 | 0x0004 | 0x0010)
             user32.SetWindowPos(host, None, 0, 0, dst.form.Width + 1, dst.form.Height, 0x0002 | 0x0004)  # NOMOVE | NOZORDER
             pump_until(lambda: False, 3)
             resized = dst.check_input("re-docked-resized", need, probe=wv)[3]
-            text = "the page is gone from the re-docked WebView: %s; 5 s later %s; redrawn %s; dock 1 px wider %s" % (
-                t, later, redrawn, resized)
+            text = ("the page is gone from the re-docked WebView: %s; 5 s later %s; redrawn %s; form moved 1 px %s; "
+                    "dock 1 px wider %s" % (t, later, redrawn, moved, resized))
             # Edge's page stays black, with 38 v2 as with v3 (README.md): known, but only that black;
             # WebView2-Linux's page must come back.
             if MODE == "edge" and redocked == [0, 0, 0] and redrawn == [0, 0, 0]:

@@ -302,6 +302,8 @@ def main():
         summary["rhino"], summary["results"], summary["api_done"] = r["rhino"], r["results"], r["done"]
         if (tdir / "capture.png").exists():
             shutil.copy(tdir / "capture.png", out / "capture.png")
+        for f in tdir.glob("windows-*.txt"):  # window dumps of a failed step
+            shutil.copy(f, out / f.name)
     else:
         summary["results"], summary["api_done"] = [], False
     crash = list(prefix.glob("drive_c/users/*/Desktop/RhinoDotNetCrash.txt"))
