@@ -586,6 +586,8 @@ def _():
         k, c, tf, framed = frame.check_input("framed", need, probe=wv)
         masks.append(tf)
         # docked back, the frame closed at once
+        mark = lambda what: ctypes.windll.kernel32.OutputDebugStringW(u"WV2TEST " + what)  # in a trace
+        mark("re-dock start")
         assert user32.SetParent(h, host), "SetParent back into the dock failed"
         frame.form.Close()
         frame = None
@@ -605,6 +607,7 @@ def _():
                 dump_windows(host, "windows-re-docked.txt")
             except Exception as e:
                 masks.append("window dump failed: %s" % e)
+            mark("form move 1 px")
             user32.SetWindowPos(h, None, 1, 121, 0, 0, 0x0001 | 0x0004 | 0x0010)  # NOSIZE | NOZORDER | NOACTIVATE
             pump_until(lambda: False, 3)
             moved = dst.check_input("re-docked-moved", need, probe=wv)[3]
