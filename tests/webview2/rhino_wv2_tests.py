@@ -15,6 +15,10 @@ from Microsoft.Web.WebView2.Core import CoreWebView2WebResourceContext
 
 DIR = r"C:\users\Public\wv2test"
 RESULTS = os.path.join(DIR, "results.json")
+try:  # the browser run.py runs the tests with: native (WebView2-Linux) or edge
+    MODE = open(os.path.join(DIR, "mode.txt")).read().strip()
+except IOError:
+    MODE = ""
 results = []
 
 
@@ -439,10 +443,11 @@ class InputForm(object):
         self.form = ef.Form(Title=title, ClientSize=ed.Size(900, 650), Content=layout)
         self.form.Show()
 
-    def check_input(self, step, need=(True, True)):
+    def check_input(self, step, need=(True, True), probe=None, xtree=False):
         """Has run.py press a key in the text box and click the button. The window's X event
         mask must select key and button events; the key and the click must arrive where
-        need says so. Returns (key came, click came, text)."""
+        need says so. With probe (a control), run.py also reads the screen's pixel at its
+        centre. Returns (key came, click came, text, pixel)."""
         self.text.Text = ""
         self.clicks[0] = 0
         del self.keys[:]
@@ -455,9 +460,15 @@ class InputForm(object):
                 os.remove(p)
         # screen coordinates, the X root window's at 96 dpi as on the test screen
         loc = self.button.PointToScreen(ed.PointF(self.button.Width / 2.0, self.button.Height / 2.0))
+        want = {"title": self.title, "x": int(loc.X), "y": int(loc.Y)}
+        if probe is not None:
+            at = probe.PointToScreen(ed.PointF(probe.Width / 2.0, probe.Height / 2.0))
+            want["probe"] = [int(at.X), int(at.Y)]
+        if xtree:
+            want["xtree"] = True
         ready = os.path.join(DIR, "input-%s.ready" % step)
         with open(ready + ".tmp", "w") as f:
-            json.dump({"title": self.title, "x": int(loc.X), "y": int(loc.Y)}, f)
+            json.dump(want, f)
         os.rename(ready + ".tmp", ready)
         done = os.path.join(DIR, "input-%s.done" % step)
         assert pump_until(lambda: os.path.exists(done), 60), "run.py never sent the input"
@@ -468,15 +479,20 @@ class InputForm(object):
         key, click = "w" in self.keys, self.clicks[0] > 0
         text = "%s: key %s, click %s, X event mask %s" % (step, "came" if key else "lost",
                                                          "came" if click else "lost", sent.get("mask"))
+        if probe is not None:
+            text += ", page pixel %s" % (sent.get("pixel"),)
         assert sent.get("keys") and sent.get("buttons") and (key or not need[0]) and (click or not need[1]), text
-        return key, click, text
+        return key, click, text, sent.get("pixel")
 
 
-@test("dock and float: windows a WebView moves into still take keys and clicks")
+@test("dock and float: windows a WebView moves into still take keys and clicks, and re-docked it shows")
 def _():
     # As Rhino docks a panel: the window holding a WebView becomes a child of another
     # window, then a top-level window again. Each time the WebView's X window moves to
     # the X window of its new top-level window (patch 38), which must keep its input.
+    # Then as docking frameworks dock a floating pane back (Revit's): the window moves from
+    # a frame window of its own to the dock and the frame is destroyed at once, before the
+    # WebView's X window had its turn to follow; the page must still show in the dock.
     import ctypes
     user32 = ctypes.windll.user32
     GWL_STYLE, WS_CHILD, WS_POPUP, WS_CAPTION, WS_THICKFRAME = -16, 0x40000000, 0x80000000, 0xC00000, 0x40000
@@ -485,7 +501,8 @@ def _():
     wv = ef.WebView()
     loaded = []
     wv.DocumentLoaded += lambda s, e: loaded.append(1)
-    src = dst = h = style = None
+    src = dst = frame = h = style = None
+    blue = lambda px: px is not None and px[2] > 150 and px[0] < 110  # the page's #36c
     docked = [False]
     masks = []
     try:
@@ -495,7 +512,7 @@ def _():
         dst = InputForm("WV2 dock target")
         # Before docking: what reaches a form here at all. Rhino 9 delivers no input to forms
         # while the Script Editor runs this script, so there only the X event masks are checked.
-        k, c, t = src.check_input("before", need=(False, False))
+        k, c, t, _ = src.check_input("before", need=(False, False), probe=wv)
         masks.append(t)
         need = (k, c)
         h, host = ctypes.c_void_p(int(src.form.NativeHandle.ToInt64())), ctypes.c_void_p(
@@ -506,20 +523,54 @@ def _():
         assert user32.SetParent(h, host), "SetParent into the target failed"
         user32.SetWindowPos(h, None, 0, 120, 880, 500, 0x0040 | 0x0004)  # SWP_SHOWWINDOW | SWP_NOZORDER
         pump_until(lambda: False, 2)
-        masks.append(dst.check_input("docked", need)[2])
+        masks.append(dst.check_input("docked", need, probe=wv)[2])
         # the style first, so Wine sees a top-level style when it makes the X window
         user32.SetWindowLongW(h, GWL_STYLE, signed(style))
         user32.SetParent(h, None)
         docked[0] = False
         user32.SetWindowPos(h, None, 100, 100, 900, 700, 0x0040 | 0x0004 | 0x0020)  # | SWP_FRAMECHANGED
         pump_until(lambda: False, 2)
-        masks.append(src.check_input("floated", need)[2])
+        masks.append(src.check_input("floated", need, probe=wv)[2])
         assert wv.ExecuteScript("return document.title") == "dock", "the WebView lost its page"
+        # floated in a frame window of its own
+        frame = InputForm("WV2 float frame")
+        fhost = ctypes.c_void_p(int(frame.form.NativeHandle.ToInt64()))
+        user32.SetWindowLongW(h, GWL_STYLE, signed((style & ~(WS_POPUP | WS_CAPTION | WS_THICKFRAME)) | WS_CHILD))
+        docked[0] = True
+        assert user32.SetParent(h, fhost), "SetParent into the frame failed"
+        user32.SetWindowPos(h, None, 0, 120, 880, 500, 0x0040 | 0x0004)
+        pump_until(lambda: False, 2)
+        k, c, tf, framed = frame.check_input("framed", need, probe=wv)
+        masks.append(tf)
+        # docked back, the frame closed at once
+        assert user32.SetParent(h, host), "SetParent back into the dock failed"
+        frame.form.Close()
+        frame = None
+        user32.SetWindowPos(h, None, 0, 120, 880, 500, 0x0040 | 0x0004)
+        pump_until(lambda: False, 2)
+        k, c, t, redocked = dst.check_input("re-docked", need, probe=wv)
+        masks.append(t)
+        assert wv.ExecuteScript("return document.title") == "dock", "the WebView lost its page"
+        assert blue(framed), "the page did not show in the frame either (setup): " + tf
+        if not blue(redocked):  # what it takes to come back: time, or a repaint
+            pump_until(lambda: False, 5)
+            later = dst.check_input("re-docked-later", need, probe=wv)[3]
+            user32.RedrawWindow(h, None, None, 0x0185)  # RDW_INVALIDATE | ERASE | ALLCHILDREN | UPDATENOW
+            pump_until(lambda: False, 3)
+            redrawn = dst.check_input("re-docked-redrawn", need, probe=wv, xtree=True)[3]
+            text = "the page is gone from the re-docked WebView: %s; 5 s later %s; redrawn %s" % (
+                t, later, redrawn)
+            # Edge's page stays black, with 38 v2 as with v3: its X window is left in an X window of
+            # the destroyed frame (README.md). Known; WebView2-Linux's page must come back.
+            if MODE == "edge":
+                masks.insert(0, "KNOWN FAIL (Edge, README.md): " + text)
+            else:
+                assert False, text
     finally:
         if docked[0]:  # a failed docked step: make it a top-level form again before closing
             user32.SetWindowLongW(h, GWL_STYLE, signed(style))
             user32.SetParent(h, None)
-        for f in (src, dst):
+        for f in (src, dst, frame):
             if f:
                 f.form.Close()
     return "; ".join(masks)

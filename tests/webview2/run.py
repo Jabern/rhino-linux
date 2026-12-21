@@ -72,7 +72,11 @@ def send_input(env, ready, out):
         sent["keys"], sent["buttons"] = bool(m & 0x1), bool(m & 0x4)  # KeyPressMask, ButtonPressMask
         sent["mask"] = "%s (keys %s, buttons %s)" % (found[1], "yes" if m & 0x1 else "NO",
                                                      "yes" if m & 0x4 else "NO")
-        xd = lambda *a: subprocess.run(["xdotool", *a], env=env, capture_output=True)
+        def xd(*a):  # (a window mutter never activates must not hang the run)
+            try:
+                subprocess.run(["xdotool", *a], env=env, capture_output=True, timeout=15)
+            except subprocess.TimeoutExpired:
+                sent.setdefault("timeouts", []).append(a[0])
         for _ in range(3):  # mutter sometimes takes the focus before the key; one "w" must arrive
             xd("windowactivate", "--sync", wid)
             time.sleep(0.3)
@@ -83,6 +87,18 @@ def send_input(env, ready, out):
         xd("click", "--window", wid, "1")
         time.sleep(1)
         screenshot(env, out / (ready.stem + ".png"))
+        if want.get("xtree"):  # every X window, for a step that failed
+            with open(out / (ready.stem + ".xtree.txt"), "w") as f:
+                subprocess.run([sys.executable, str(HERE / "xshot.py"), "xtree"], env=env, stdout=f,
+                               stderr=subprocess.STDOUT, timeout=60)
+        if want.get("probe"):  # the screen's pixel there (the page's colour if it shows)
+            try:
+                from PIL import Image
+                with Image.open(out / (ready.stem + ".png")) as im:
+                    sent["pixel"] = list(im.convert("RGB").getpixel(tuple(want["probe"])))
+            except (ImportError, OSError, IndexError) as e:
+                sent["pixel"] = None
+                sent["pixel_error"] = str(e)
     else:
         sent["tree"] = subprocess.run([sys.executable, str(HERE / "xshot.py"), "tree"], env=env,
                                       capture_output=True, text=True).stdout
@@ -195,6 +211,7 @@ def main():
     shutil.rmtree(tdir, ignore_errors=True)
     tdir.mkdir(parents=True)
     shutil.copy(HERE / "rhino_wv2_tests.py", tdir)
+    (tdir / "mode.txt").write_text(a.mode)  # the browser: native (WebView2-Linux) or edge
     # Rhino runs the script as a startup command: Wine quotes a /runscript="..." argument
     # in a way Rhino doesn't parse, and Rhino 9's command autocomplete loses typed keys.
     # Rhino 9 has no RunPythonScript; its script editor runs a file.
@@ -301,7 +318,7 @@ def main():
     for step, s in summary["steps"].items():
         print("  UI   %-62s %s" % (step, s["processes"]))
     for step, s in summary.get("input", {}).items():
-        print("  X    %-62s %s" % ("input " + step, s["mask"]))
+        print("  X    %-62s %s%s" % ("input " + step, s["mask"], ", pixel %s" % (s["pixel"],) if "pixel" in s else ""))
     print("  browser processes as expected (%s only): %s" % (expect, summary["browser_ok"]))
     print("  crash log written: %s" % (summary["crash_log"] or "no"))
     ok = summary["api_done"] and not failed and summary["browser_ok"] and not summary["crash_log"] \

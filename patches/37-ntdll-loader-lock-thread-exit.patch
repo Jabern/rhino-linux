@@ -1,5 +1,5 @@
 diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
-index 00d0915b..1410298b 100644
+index 00d0915b..dd4613e0 100644
 --- a/dlls/ntdll/loader.c
 +++ b/dlls/ntdll/loader.c
 @@ -198,7 +198,7 @@ static RTL_BITMAP tls_bitmap;
@@ -29,7 +29,7 @@ index 00d0915b..1410298b 100644
          {
              /* Thread is not initialized by loader yet or already teared down. */
              TRACE( "thread %04lx NULL tls block.\n", HandleToULong(tbi.ClientId.UniqueThread) );
-@@ -1381,12 +1383,12 @@ static BOOL alloc_tls_slot( LDR_DATA_TABLE_ENTRY *mod )
+@@ -1381,12 +1383,19 @@ static BOOL alloc_tls_slot( LDR_DATA_TABLE_ENTRY *mod )
  
          if (old_module_count < tls_module_count)
          {
@@ -40,11 +40,18 @@ index 00d0915b..1410298b 100644
              if (!new) return FALSE;
              if (old) memcpy( new, old, old_module_count * sizeof(*new) );
 -            teb->ThreadLocalStoragePointer = new;
-+            teb->ThreadLocalStoragePointer = block = new;
++            /* a thread exiting without the loader_section takes its block away (NULL) */
++            if (InterlockedCompareExchangePointer( &teb->ThreadLocalStoragePointer, new, old ) != old)
++            {
++                TRACE( "thread %04lx exited\n", HandleToULong(tbi.ClientId.UniqueThread) );
++                RtlFreeHeap( GetProcessHeap(), 0, new );
++                continue;
++            }
++            block = new;
              TRACE( "thread %04lx tls block %p -> %p\n", HandleToULong(teb->ClientId.UniqueThread), old, new );
              /* FIXME: can't free old block here, should be freed at thread exit */
          }
-@@ -1399,7 +1401,7 @@ static BOOL alloc_tls_slot( LDR_DATA_TABLE_ENTRY *mod )
+@@ -1399,7 +1408,7 @@ static BOOL alloc_tls_slot( LDR_DATA_TABLE_ENTRY *mod )
                 HandleToULong(teb->ClientId.UniqueThread), i, size, dir->SizeOfZeroFill, new_ptr );
  
          RtlFreeHeap( GetProcessHeap(), 0,
@@ -53,7 +60,7 @@ index 00d0915b..1410298b 100644
      }
      if (thread) NtClose( thread );
  
-@@ -1583,8 +1585,8 @@ static WINE_MODREF *alloc_module( HMODULE hModule, const UNICODE_STRING *nt_name
+@@ -1583,8 +1592,8 @@ static WINE_MODREF *alloc_module( HMODULE hModule, const UNICODE_STRING *nt_name
                     &wm->ldr.InLoadOrderLinks);
      InsertTailList(&NtCurrentTeb()->Peb->LdrData->InMemoryOrderModuleList,
                     &wm->ldr.InMemoryOrderLinks);
@@ -63,7 +70,7 @@ index 00d0915b..1410298b 100644
      if (rtl_rb_tree_put( &base_address_index_tree, wm->ldr.DllBase, &wm->ldr.BaseAddressIndexNode, base_address_compare ))
          ERR( "rtl_rb_tree_put failed.\n" );
      RtlReleaseSRWLockExclusive( &module_tree_lock );
-@@ -2063,16 +2065,60 @@ NTSTATUS WINAPI LdrUnlockLoaderLock( ULONG flags, ULONG_PTR magic )
+@@ -2063,16 +2072,60 @@ NTSTATUS WINAPI LdrUnlockLoaderLock( ULONG flags, ULONG_PTR magic )
   * Windows does. Returns FALSE when the loader_section is needed: the module
   * is not in the module tree, is not attached yet, or the export is forwarded.
   */
@@ -124,7 +131,7 @@ index 00d0915b..1410298b 100644
      RtlAcquireSRWLockShared( &module_tree_lock );
      if (!(node = rtl_rb_tree_get( &base_address_index_tree, module, base_address_compare ))) goto done;
      /* a module that is still loading (imports not fixed up, DllMain not run) or failing
-@@ -2098,7 +2144,10 @@ static BOOL find_export_unlocked( HMODULE module, const ANSI_STRING *name, ULONG
+@@ -2098,7 +2151,10 @@ static BOOL find_export_unlocked( HMODULE module, const ANSI_STRING *name, ULONG
      proc = get_rva( module, functions[ordinal] );
      if ((const char *)proc >= (const char *)exports && (const char *)proc < (const char *)exports + exp_size)
      {
@@ -136,7 +143,7 @@ index 00d0915b..1410298b 100644
          goto done;
      }
      *address = proc;
-@@ -2106,6 +2155,7 @@ static BOOL find_export_unlocked( HMODULE module, const ANSI_STRING *name, ULONG
+@@ -2106,6 +2162,7 @@ static BOOL find_export_unlocked( HMODULE module, const ANSI_STRING *name, ULONG
  
  done:
      RtlReleaseSRWLockShared( &module_tree_lock );
@@ -144,7 +151,7 @@ index 00d0915b..1410298b 100644
      return ret;
  }
  
-@@ -2362,8 +2412,8 @@ static NTSTATUS build_module( LPCWSTR load_path, const UNICODE_STRING *nt_name,
+@@ -2362,8 +2419,8 @@ static NTSTATUS build_module( LPCWSTR load_path, const UNICODE_STRING *nt_name,
              /* the module has only be inserted in the load & memory order lists */
              RemoveEntryList(&wm->ldr.InLoadOrderLinks);
              RemoveEntryList(&wm->ldr.InMemoryOrderLinks);
@@ -154,7 +161,7 @@ index 00d0915b..1410298b 100644
              RtlRbRemoveNode( &base_address_index_tree, &wm->ldr.BaseAddressIndexNode );
              RtlReleaseSRWLockExclusive( &module_tree_lock );
  
-@@ -3586,6 +3636,49 @@ NTSTATUS WINAPI LdrGetDllFullName( HMODULE module, UNICODE_STRING *name )
+@@ -3586,6 +3643,49 @@ NTSTATUS WINAPI LdrGetDllFullName( HMODULE module, UNICODE_STRING *name )
  }
  
  
@@ -204,7 +211,7 @@ index 00d0915b..1410298b 100644
  /******************************************************************
   *		LdrGetDllHandleEx (NTDLL.@)
   */
-@@ -3619,7 +3712,21 @@ NTSTATUS WINAPI LdrGetDllHandleEx( ULONG flags, LPCWSTR load_path, ULONG *dll_ch
+@@ -3619,7 +3719,21 @@ NTSTATUS WINAPI LdrGetDllHandleEx( ULONG flags, LPCWSTR load_path, ULONG *dll_ch
  
      dllname = append_dll_ext( name->Buffer );
  
@@ -227,7 +234,7 @@ index 00d0915b..1410298b 100644
  
      status = find_dll_file( load_path, dllname ? dllname : name->Buffer,
                              &nt_name, &wm, &mapping, &image_info, &id, &redirected, TRUE );
-@@ -4009,6 +4116,35 @@ void WINAPI RtlExitUserProcess( DWORD status )
+@@ -4009,6 +4123,41 @@ void WINAPI RtlExitUserProcess( DWORD status )
   *		LdrShutdownThread (NTDLL.@)
   *
   */
@@ -241,7 +248,7 @@ index 00d0915b..1410298b 100644
 +static BOOL enter_loader_section_for_thread_exit(void)
 +{
 +    LARGE_INTEGER delay = { .QuadPart = -10000 };  /* 1 ms */
-+    LONG owner;
++    LONG owner, waited_for = 0;
 +    int i;
 +
 +    if (RtlTryEnterCriticalSection( &loader_section )) return TRUE;
@@ -253,6 +260,12 @@ index 00d0915b..1410298b 100644
 +            RtlEnterCriticalSection( &loader_section );
 +            return TRUE;
 +        }
++        /* 1 s for each thread that holds it in thread detach notifications */
++        if (owner != waited_for)
++        {
++            waited_for = owner;
++            i = 0;
++        }
 +        NtDelayExecution( FALSE, &delay );
 +        if (RtlTryEnterCriticalSection( &loader_section )) return TRUE;
 +    }
@@ -263,7 +276,7 @@ index 00d0915b..1410298b 100644
  void WINAPI LdrShutdownThread(void)
  {
      PLIST_ENTRY mark, entry;
-@@ -4016,6 +4152,7 @@ void WINAPI LdrShutdownThread(void)
+@@ -4016,6 +4165,7 @@ void WINAPI LdrShutdownThread(void)
      WINE_MODREF *wm;
      UINT i;
      void **pointers;
@@ -271,7 +284,7 @@ index 00d0915b..1410298b 100644
  
      TRACE("()\n");
  
-@@ -4024,10 +4161,11 @@ void WINAPI LdrShutdownThread(void)
+@@ -4024,10 +4174,11 @@ void WINAPI LdrShutdownThread(void)
  
      RtlProcessFlsData( NtCurrentTeb()->FlsSlots, 1 );
  
@@ -285,7 +298,7 @@ index 00d0915b..1410298b 100644
          wm = get_modref( NtCurrentTeb()->Peb->ImageBaseAddress );
          mark = &NtCurrentTeb()->Peb->LdrData->InInitializationOrderModuleList;
          for (entry = mark->Blink; entry != mark; entry = entry->Blink)
-@@ -4044,10 +4182,17 @@ void WINAPI LdrShutdownThread(void)
+@@ -4044,10 +4195,17 @@ void WINAPI LdrShutdownThread(void)
          }
  
          if (wm->ldr.TlsIndex == -1) call_tls_callbacks( wm->ldr.DllBase, DLL_THREAD_DETACH );
@@ -304,7 +317,7 @@ index 00d0915b..1410298b 100644
      {
          NtCurrentTeb()->ThreadLocalStoragePointer = NULL;
          for (i = 0; i < tls_module_count; i++) RtlFreeHeap( GetProcessHeap(), 0, pointers[i] );
-@@ -4059,7 +4204,7 @@ void WINAPI LdrShutdownThread(void)
+@@ -4059,7 +4217,7 @@ void WINAPI LdrShutdownThread(void)
      NtCurrentTeb()->TlsExpansionSlots = NULL;
      RtlReleasePebLock();
  
@@ -313,7 +326,7 @@ index 00d0915b..1410298b 100644
      /* don't call DbgUiGetThreadDebugObject as some apps hook it and terminate if called */
      if (NtCurrentTeb()->DbgSsReserved[1]) NtClose( NtCurrentTeb()->DbgSsReserved[1] );
      RtlFreeThreadActivationContextStack();
-@@ -4079,8 +4224,8 @@ static void free_modref( WINE_MODREF *wm )
+@@ -4079,8 +4237,8 @@ static void free_modref( WINE_MODREF *wm )
  
      RemoveEntryList(&wm->ldr.InLoadOrderLinks);
      RemoveEntryList(&wm->ldr.InMemoryOrderLinks);
@@ -323,7 +336,7 @@ index 00d0915b..1410298b 100644
      RtlRbRemoveNode( &base_address_index_tree, &wm->ldr.BaseAddressIndexNode );
      RtlReleaseSRWLockExclusive( &module_tree_lock );
      if (wm->ldr.InInitializationOrderLinks.Flink)
-@@ -4189,6 +4334,58 @@ static NTSTATUS MODULE_DecRefCount( LDR_DDAG_NODE *node, void *context )
+@@ -4189,6 +4347,59 @@ static NTSTATUS MODULE_DecRefCount( LDR_DDAG_NODE *node, void *context )
   *
   *
   */
@@ -362,7 +375,8 @@ index 00d0915b..1410298b 100644
 +    if ((node = rtl_rb_tree_get( &base_address_index_tree, module, base_address_compare )))
 +    {
 +        mod = CONTAINING_RECORD( node, LDR_DATA_TABLE_ENTRY, BaseAddressIndexNode );
-+        while (!(mod->Flags & LDR_UNLOAD_IN_PROGRESS))
++        /* a module whose load has not returned yet: its count is the loader_section's */
++        while ((mod->Flags & LDR_PROCESS_ATTACHED) && !(mod->Flags & LDR_UNLOAD_IN_PROGRESS))
 +        {
 +            count = *(volatile SHORT *)&mod->LoadCount;
 +            if (count == -1) { ret = TRUE; break; }  /* pinned */
@@ -382,7 +396,7 @@ index 00d0915b..1410298b 100644
  NTSTATUS WINAPI LdrUnloadDll( HMODULE hModule )
  {
      WINE_MODREF *wm;
-@@ -4198,7 +4395,19 @@ NTSTATUS WINAPI LdrUnloadDll( HMODULE hModule )
+@@ -4198,7 +4409,19 @@ NTSTATUS WINAPI LdrUnloadDll( HMODULE hModule )
  
      TRACE("(%p)\n", hModule);
  
@@ -403,7 +417,7 @@ index 00d0915b..1410298b 100644
  
      free_lib_count++;
      if ((wm = get_modref( hModule )) != NULL)
-@@ -4749,9 +4958,11 @@ PVOID WINAPI RtlPcToFileHeader( PVOID pc, PVOID *address )
+@@ -4749,9 +4972,11 @@ PVOID WINAPI RtlPcToFileHeader( PVOID pc, PVOID *address )
      LDR_DATA_TABLE_ENTRY *module;
      PVOID ret = NULL;
  

@@ -13,8 +13,32 @@ panel was docked or floated it took no keys or clicks. ReparentNotify now
 ignores child X windows; a failed XReparentWindow is caught (after an XSync),
 logged and tried again at the next sync; and the X parent is cleared when the X window goes and for a
 top-level window, so a child that became top-level watches its frame again.
-From WebView2-Linux's wine-patches/0001 (47b8879).
+v3: a pane floated in a window of its own and docked back with SetParent lost its
+WebView when the floating window was destroyed at once: its descendants' X windows
+follow in a queued update, and the X window that went took them, and the browser's,
+with it. X windows still in a window that goes are now kept in the dummy parent too.
+And a new window surface drops the shape the old one left (a child once cut off by
+its ancestors stayed cut off).
+From WebView2-Linux's wine-patches/0001 (v0.1.6: 47b8879, ccaa9e5, ca78ae0).
 ---
+diff --git a/dlls/winex11.drv/bitblt.c b/dlls/winex11.drv/bitblt.c
+index bee2cd7e..df2ce0f0 100644
+--- a/dlls/winex11.drv/bitblt.c
++++ b/dlls/winex11.drv/bitblt.c
+@@ -2032,6 +2032,13 @@ BOOL X11DRV_CreateWindowSurface( HWND hwnd, BOOL layered, const RECT *surface_re
+         goto done; /* draw directly to the window */
+     }
+ 
++#ifdef HAVE_LIBXSHAPE
++    /* the shape of the window is the surface's: one the previous surface of this window left
++     * (a child cut off by its ancestors then) goes, a new shape comes with the first flush.
++     * An empty window keeps the empty shape it has instead (sync_empty_window_shape). */
++    if (!IsRectEmpty( &data->rects.window ))
++        XShapeCombineMask( gdi_display, data->whole_window, ShapeBounding, 0, 0, None, ShapeSet );
++#endif
+     *surface = create_surface( data->hwnd, data->whole_window, &data->vis, surface_rect,
+                                layered ? data->use_alpha : FALSE );
+ 
 diff --git a/dlls/winex11.drv/event.c b/dlls/winex11.drv/event.c
 index 709f2d40..68a0befa 100644
 --- a/dlls/winex11.drv/event.c
@@ -34,7 +58,7 @@ index 709f2d40..68a0befa 100644
  
      if (!data->embedded)
 diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
-index b99ba65d..5b314621 100644
+index b99ba65d..3528f187 100644
 --- a/dlls/winex11.drv/window.c
 +++ b/dlls/winex11.drv/window.c
 @@ -2590,11 +2590,31 @@ static POINT get_x11_child_position( HWND hwnd )
@@ -71,10 +95,33 @@ index b99ba65d..5b314621 100644
      if (pos.x == data->child_pos.x && pos.y == data->child_pos.y) return;
      TRACE( "win %p/%lx moving to %d,%d\n", data->hwnd, data->whole_window, (int)pos.x, (int)pos.y );
      XMoveWindow( data->display, data->whole_window, pos.x, pos.y );
-@@ -2656,6 +2676,40 @@ static void sync_x11_child_clip( struct x11drv_win_data *data )
+@@ -2656,6 +2676,64 @@ static void sync_x11_child_clip( struct x11drv_win_data *data )
  #endif
  }
  
++/* X windows still in whole_window now would go with it: those of other processes' windows,
++ * and of windows that left this one before it went (a pane docked back from its floating
++ * window, whose own X window update is still queued). Keep them in the dummy parent too: a
++ * window of Wine takes its new X parent when its thread updates it; another X window (a
++ * native child) stays hidden there until its owner moves or destroys it. */
++static void detach_other_x11_children( struct x11drv_win_data *data )
++{
++    Window root, parent, *children;
++    unsigned int i, count;
++
++    if (!XQueryTree( gdi_display, data->whole_window, &root, &parent, &children, &count )) return;
++    X11DRV_expect_error( gdi_display, host_window_error, NULL );
++    for (i = 0; i < count; i++)
++    {
++        if (children[i] == data->client_window || children[i] == data->offscreen_parent) continue;
++        TRACE( "win %p/%lx keeping X window %lx\n", data->hwnd, data->whole_window, children[i] );
++        XReparentWindow( gdi_display, children[i], get_dummy_parent(), 0, 0 );
++    }
++    XSync( gdi_display, False );
++    if (X11DRV_check_error()) WARN( "win %p/%lx an X child window went first\n", data->hwnd, data->whole_window );
++    if (children) XFree( children );
++}
++
 +/* The X child windows of windows below hwnd that are in its X window, which is going:
 + * keep them in the dummy parent until they get their new X parent */
 +static void detach_x11_children( struct x11drv_win_data *data )
@@ -105,14 +152,15 @@ index b99ba65d..5b314621 100644
 +        }
 +        release_win_data( child );
 +    }
-+    XFlush( gdi_display );
 +    free( list );
++    detach_other_x11_children( data );
++    XFlush( gdi_display );
 +}
 +
  /* X child windows don't follow when a window between them and their X parent moves,
   * or when their X parent's visible rect moves within its window, and their clipping
   * changes when an ancestor is resized; have the threads owning the X windows below
-@@ -2733,8 +2787,16 @@ void create_whole_window( struct x11drv_win_data *data )
+@@ -2733,8 +2811,16 @@ void create_whole_window( struct x11drv_win_data *data )
      if (!(cy = data->rects.visible.bottom - data->rects.visible.top)) cy = 1;
      else if (cy > 65535) cy = 65535;
  
@@ -131,7 +179,7 @@ index b99ba65d..5b314621 100644
      data->whole_window = XCreateWindow( data->display, parent_window, pos.x, pos.y,
                                          cx, cy, 0, data->vis.depth, InputOutput,
                                          data->vis.visual, mask, &attr );
-@@ -2797,6 +2859,8 @@ static void destroy_whole_window( struct x11drv_win_data *data, BOOL already_des
+@@ -2797,6 +2883,8 @@ static void destroy_whole_window( struct x11drv_win_data *data, BOOL already_des
          /* the offscreen client windows outlive whole_window, put them back in the next one */
          if (data->offscreen_parent && !already_destroyed)
              XReparentWindow( gdi_display, data->offscreen_parent, get_dummy_parent(), 0, 0 );
@@ -140,7 +188,7 @@ index b99ba65d..5b314621 100644
          else if (already_destroyed) data->offscreen_parent = 0;
          XDeleteContext( data->display, data->whole_window, winContext );
          if (!already_destroyed)
-@@ -2807,6 +2871,7 @@ static void destroy_whole_window( struct x11drv_win_data *data, BOOL already_des
+@@ -2807,6 +2895,7 @@ static void destroy_whole_window( struct x11drv_win_data *data, BOOL already_des
      }
      if (data->whole_colormap) XFreeColormap( data->display, data->whole_colormap );
      data->whole_window = data->client_window = 0;
@@ -148,7 +196,7 @@ index b99ba65d..5b314621 100644
      data->whole_colormap = 0;
      data->managed = FALSE;
  
-@@ -3502,13 +3567,19 @@ void X11DRV_SetParent( HWND hwnd, HWND parent, HWND old_parent )
+@@ -3502,13 +3591,19 @@ void X11DRV_SetParent( HWND hwnd, HWND parent, HWND old_parent )
              /* destroy the old X windows */
              destroy_whole_window( data, FALSE );
          }
