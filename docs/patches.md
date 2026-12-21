@@ -1,6 +1,6 @@
 # Wine Patches Reference
 
-This repository keeps 37 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
+This repository keeps 38 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
 
 Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they follow up, and removed eight patches that had no effect for Rhino or worked against Windows' behavior: see [Removed in 1.5.11](#removed-in-1511) and [Old numbers](#old-numbers).
 
@@ -287,6 +287,13 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 - **Checked**: patches 35-37 built on 02-34 with WebView2-Linux. Rhino 8.36 and 9.1 start (ready in 13 s and 15 s), draw their four viewports, and `RhinoApp.Exit()` ends the process in about 1 s (Rhino 8: 1.1 s, Rhino 9: 1.4 s; 2-4 s with patches 02-34), with no thread or wineserver left and no crash log. `tests/webview2` with WebView2-Linux (fa1335b) passes 12 of 12 in both, and the Script Editor, Command Help and Web Browser panels draw.
 
 ---
+
+### Patch 39: WPF Draws 3D in Software Mode
+- **Subsystem**: `dlls/rgb9rast` (new), `configure.ac`, `configure`
+- **Reported by**: [miscasquel](https://github.com/miscasquel), [issue #16](https://github.com/Jabern/rhino-linux/issues/16)
+- **Problem**: with `RHINO_WPF=software` (`DisableHWAcceleration=1`), WPF draws 2D on the CPU but 3D on a `D3DDEVTYPE_SW` Direct3D 9 device. For that it loads `RGB9Rast.dll` (`RGB9Rast_2.dll` before Vista), a Windows system DLL, and passes its `D3D9GetSWInfo` to `IDirect3D9::RegisterSoftwareDevice`. Wine has no such DLL, so the load failed, WPF's render thread failed (0x88980406, `RhinoDotNetCrash.txt`) and windows with a `Viewport3D`, such as Octopus's solver, stayed white.
+- **Solution**: a builtin `rgb9rast.dll` that exports `D3D9GetSWInfo` (a stub that is never called). Wine's d3d9 and DXVK 2.4 return success from `RegisterSoftwareDevice` without calling it, and create the `D3DDEVTYPE_SW` device on their own renderer, so the 3D content is drawn on the GPU while the rest of WPF stays in software.
+- **Checked**: `tests/wpf/run_wpf3d.py --wpf software` in Rhino 9.1 with DXVK 2.4: without the DLL the window is white at every step and Rhino writes a crash log; with it, the box draws after opening, maximize, restore, minimize and resize, with no crash log. The first check used a MinGW-built stand-in; the builtin from this patch was checked the same way.
 
 ## Replaced in Wine 12.0-rc1
 

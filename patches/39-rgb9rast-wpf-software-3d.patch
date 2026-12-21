@@ -1,0 +1,82 @@
+--- a/configure
++++ b/configure
+@@ -1453,6 +1453,7 @@
+ enable_regapi
+ enable_resampledmo
+ enable_resutils
++enable_rgb9rast
+ enable_riched20
+ enable_riched32
+ enable_rometadata
+@@ -22739,6 +22740,7 @@
+ wine_fn_config_makefile dlls/regapi enable_regapi
+ wine_fn_config_makefile dlls/resampledmo enable_resampledmo
+ wine_fn_config_makefile dlls/resutils enable_resutils
++wine_fn_config_makefile dlls/rgb9rast enable_rgb9rast
+ wine_fn_config_makefile dlls/riched20 enable_riched20
+ wine_fn_config_makefile dlls/riched20/tests enable_tests
+ wine_fn_config_makefile dlls/riched32 enable_riched32
+--- a/configure.ac
++++ b/configure.ac
+@@ -3089,6 +3089,7 @@
+ WINE_CONFIG_MAKEFILE(dlls/regapi)
+ WINE_CONFIG_MAKEFILE(dlls/resampledmo)
+ WINE_CONFIG_MAKEFILE(dlls/resutils)
++WINE_CONFIG_MAKEFILE(dlls/rgb9rast)
+ WINE_CONFIG_MAKEFILE(dlls/riched20)
+ WINE_CONFIG_MAKEFILE(dlls/riched20/tests)
+ WINE_CONFIG_MAKEFILE(dlls/riched32)
+--- /dev/null
++++ b/dlls/rgb9rast/Makefile.in
+@@ -0,0 +1,6 @@
++MODULE    = rgb9rast.dll
++
++EXTRADLLFLAGS = -Wb,--prefer-native
++
++SOURCES = \
++	main.c
+--- /dev/null
++++ b/dlls/rgb9rast/main.c
+@@ -0,0 +1,38 @@
++/*
++ * RGB9Rast, the Direct3D 9 software rasterizer plug-in
++ *
++ * Copyright 2026 Jabern
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include <stdarg.h>
++
++#include "windef.h"
++#include "winbase.h"
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(d3d);
++
++/* WPF draws 3D content in software mode on a D3DDEVTYPE_SW device. It loads this
++ * DLL and passes D3D9GetSWInfo to IDirect3D9::RegisterSoftwareDevice, and gives up
++ * on 3D when the DLL is missing. Wine's d3d9 and DXVK don't call the function: they
++ * create D3DDEVTYPE_SW devices on their own renderer. */
++HRESULT WINAPI D3D9GetSWInfo(void *caps, void *callbacks, void *texture_format_count, void *texture_formats)
++{
++    FIXME("caps %p, callbacks %p, texture_format_count %p, texture_formats %p stub!\n",
++          caps, callbacks, texture_format_count, texture_formats);
++    return E_NOTIMPL;
++}
+--- /dev/null
++++ b/dlls/rgb9rast/rgb9rast.spec
+@@ -0,0 +1 @@
++@ stdcall D3D9GetSWInfo(ptr ptr ptr ptr)

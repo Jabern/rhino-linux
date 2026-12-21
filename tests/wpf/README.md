@@ -23,6 +23,7 @@ Results with runtime v1.5.37 and DXVK 2.4, Rhino 9.1, RTX 3070 (2026-12-21):
 | DXVK 2.4 | GPU | box shown in every step |
 | DXVK 2.4 | software | window white in every step; WPF's render thread fails (0x88980406) |
 | Wine's builtin | GPU | black when it opens, box shown after the first resize |
+| DXVK 2.4 + patch 39 | software | Rhino 9: box shown in every step (4 of 4 runs). Rhino 8: hangs when the window opens (2 of 2); the UI thread waits in `CMilChannel::WaitForNextMessage` while WPF's render thread is idle in `CPartitionManager::GetWork` |
 
 In software, WPF draws 3D through a Direct3D 9 software device (`D3DDEVTYPE_SW` with
-`RGB9Rast_2.dll`), which the .NET runtime doesn't ship, so 3D views stay white.
+`RGB9Rast_2.dll`), which Wine doesn't have, so 3D views stay white. Patch 39 (branch `wpf-software-3d`) adds a builtin `RGB9Rast.dll`.
