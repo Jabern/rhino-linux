@@ -16,14 +16,18 @@ hidden headless GNOME screen, as in `tests/webview2`, and is stopped with
 `wineserver -k` at the end. Results go to `out/` (or `--out`): `summary.json` and the
 screenshots.
 
-Results with runtime v1.5.37 and DXVK 2.4, Rhino 9.1, RTX 3070 (2026-12-21):
+`--version 7` works too (Rhino 7 always draws WPF in software), and `--content 2d` shows a
+plain WPF rectangle instead of the `Viewport3D`.
+
+Results with runtime v1.5.37 and DXVK 2.4, RTX 3070 (2026-12-21):
 
 | d3d9 | WPF | Result |
 |---|---|---|
-| DXVK 2.4 | GPU | box shown in every step |
-| DXVK 2.4 | software | window white in every step; WPF's render thread fails (0x88980406) |
-| Wine's builtin | GPU | black when it opens, box shown after the first resize |
-| DXVK 2.4 + patch 39 | software | Rhino 9: box shown in every step (4 of 4 runs). Rhino 8: hangs when the window opens (2 of 2); the UI thread waits in `CMilChannel::WaitForNextMessage` while WPF's render thread is idle in `CPartitionManager::GetWork` |
+| DXVK 2.4 | GPU | box shown in every step (Rhino 8, 9) |
+| DXVK 2.4 | software | Rhino 7 and 9: white in every step, WPF's render thread fails (0x88980406). Rhino 8: hangs when the window opens (3 of 4 runs) |
+| DXVK 2.4 + patch 39 | software | box shown in every step: Rhino 9 6 of 6, Rhino 8 3 of 3, Rhino 7 2 of 2 |
+| Wine's builtin | GPU | Rhino 9: black when it opens, box shown after the first resize |
 
 In software, WPF draws 3D through a Direct3D 9 software device (`D3DDEVTYPE_SW` with
-`RGB9Rast_2.dll`), which Wine doesn't have, so 3D views stay white. Patch 39 (branch `wpf-software-3d`) adds a builtin `RGB9Rast.dll`.
+`RGB9Rast.dll`), which Wine doesn't have; patch 39 adds it. Wine copies the new DLL into
+a prefix's `system32` only when it updates the prefix for another runtime build.

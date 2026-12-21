@@ -98,11 +98,40 @@ def start_screen(out):
 
 
 def stop(proc):
-    try:
-        os.killpg(proc.pid, signal.SIGTERM)
-        proc.wait(10)
-    except Exception:
-        pass
+    """Stops the hidden screen: dbus-run-session, mutter and everything under them.
+    mutter can outlive dbus-run-session, keep the screen's name and lock, and make the
+    next run's screen fail to start, so it waits for each process and kills what's left."""
+    def descendants(pid):
+        kids = []
+        for p in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                ppid = int(open("/proc/%s/stat" % p).read().rsplit(")", 1)[1].split()[1])
+            except (OSError, IndexError, ValueError):
+                continue
+            if ppid == pid:
+                kids += [int(p)] + descendants(int(p))
+        return kids
+    def alive(pid):
+        try:
+            return open("/proc/%d/stat" % pid).read().rsplit(")", 1)[1].split()[0] != "Z"
+        except (OSError, IndexError):
+            return False
+    pids = [proc.pid] + descendants(proc.pid)
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for pid in pids:
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                pass
+        try:
+            proc.wait(5)
+        except Exception:
+            pass
+        end = time.time() + 10
+        while time.time() < end and any(alive(p) for p in pids):
+            time.sleep(0.2)
+        if not any(alive(p) for p in pids):
+            return
 
 
 def main():
