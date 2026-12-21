@@ -24,8 +24,8 @@ Results with runtime v1.5.37 and DXVK 2.4, RTX 3070 (2026-12-21):
 | d3d9 | WPF | Result |
 |---|---|---|
 | DXVK 2.4 | GPU | box shown in every step (Rhino 8, 9) |
-| DXVK 2.4 | software | Rhino 7 and 9: white in every step, WPF's render thread fails (0x88980406). Rhino 8: hangs when the window opens (3 of 4 runs) |
-| DXVK 2.4 + patch 39 | software | box shown in every step: Rhino 9 6 of 6, Rhino 8 3 of 3, Rhino 7 2 of 2 |
+| DXVK 2.4 | software | Rhino 7 and 9: white in every step, WPF's render thread fails (0x88980406). Rhino 8: hangs when the window opens (6 of 7 runs) |
+| DXVK 2.4 + patch 39 | software | box shown in every step: Rhino 9 6 of 6 (one with a MinGW-built stand-in), Rhino 8 3 of 3, Rhino 7 2 of 2 |
 | Wine's builtin | GPU | Rhino 9: black when it opens, box shown after the first resize |
 
 In software, WPF draws 3D through a Direct3D 9 software device (`D3DDEVTYPE_SW` with
