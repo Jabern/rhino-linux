@@ -25,13 +25,23 @@ def judge(png):
     im = Image.open(png).convert("RGB")
     w, h = im.size
     im = im.crop((4, 4, max(5, w - 4), max(5, h - 4))).resize((200, 150))
-    px = list(im.getdata())
+    px = list(im.get_flattened_data() if hasattr(im, "get_flattened_data") else im.getdata())
     n = len(px)
     white = sum(1 for r, g, b in px if r > 235 and g > 235 and b > 235) / n
     black = sum(1 for r, g, b in px if r < 12 and g < 12 and b < 12) / n
     red = sum(1 for r, g, b in px if r > 90 and r > 2 * g and r > 2 * b) / n
-    return {"white": round(white, 3), "black": round(black, 3), "red": round(red, 3),
-            "ok": red > 0.01 and white < 0.5 and black < 0.5}
+    return {"size": [w, h], "white": round(white, 3), "black": round(black, 3), "red": round(red, 3),
+            "ok": red > 0.01 and white < 0.1 and black < 0.1}
+
+
+def sizes_ok(steps):
+    """Each step must really have changed the window: maximized wider than when it
+    opened, restored back to that size, resized larger again."""
+    try:
+        o, m, r, u, z = (steps[k]["size"] for k in STEPS)
+    except KeyError:
+        return False
+    return m[0] > o[0] + 100 and abs(r[0] - o[0]) < 20 and abs(u[0] - o[0]) < 20 and z[0] > o[0] + 100
 
 
 def main():
@@ -47,6 +57,11 @@ def main():
 
     if subprocess.run(["pgrep", "-x", "Rhino.exe"], capture_output=True).returncode == 0:
         sys.exit("a Rhino is already running; close it first (never two Rhinos at once)")
+    wine = a.wine or wv.config_wine()
+    if not wine:
+        sys.exit("no Wine found: pass --wine")
+    ws = Path(wine).with_name("wineserver")
+    wineserver = str(ws if ws.exists() else Path(wine).parent / "server/wineserver")
     prefix = Path(a.prefix).resolve()
     tag = "rhino%s-d3d9_%s-%s" % (a.version, a.d3d9, a.wpf)
     out = Path(a.out).resolve() / tag
@@ -57,27 +72,25 @@ def main():
     tdir.mkdir(parents=True)
     shutil.copy(HERE / "wpf3d_test.py", tdir)
     run_cmd = ("_-RunPythonScript " if a.version == "8" else "_-ScriptEditor _Run ") + SCRIPT
-    settings_file, settings_text = wv.add_startup_command(prefix, a.version, run_cmd)
     crash = list(prefix.glob("drive_c/users/*/Desktop/RhinoDotNetCrash.txt"))
     crash_before = {str(c): c.stat().st_mtime for c in crash}
 
-    screen, senv = wv.start_screen(out)
-    env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY",)}
-    env.update(senv)
-    env.update({"RHINO_PREFIX": str(prefix), "RHINO_VERSION": a.version, "RHINO_WPF": a.wpf,
-                "WINEDLLOVERRIDES": "d3d9=" + ("b" if a.d3d9 == "builtin" else "n")})
-    wine = a.wine or wv.config_wine()
-    if a.wine:
-        env["WINE"] = a.wine
-    ws = Path(wine).with_name("wineserver")
-    env["RHINO_WINESERVER"] = str(ws if ws.exists() else Path(wine).parent / "server/wineserver")
-
     summary = {"version": a.version, "d3d9": a.d3d9, "wpf": a.wpf, "steps": {}}
-    t0 = time.time()
-    rhino = subprocess.Popen([str(wv.LAUNCHER), "--version", a.version, "/nosplash"],
-                             env=env, stdout=open(out / "rhino.log", "wb"), stderr=subprocess.STDOUT)
     xshot = [sys.executable, str(HERE.parent / "webview2" / "xshot.py")]
+    screen = rhino = None
+    settings_file, settings_text = wv.add_startup_command(prefix, a.version, run_cmd)
     try:
+        screen, senv = wv.start_screen(out)
+        env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY",)}
+        env.update(senv)
+        env.update({"RHINO_PREFIX": str(prefix), "RHINO_VERSION": a.version, "RHINO_WPF": a.wpf,
+                    "RHINO_WINESERVER": wineserver,
+                    "WINEDLLOVERRIDES": "d3d9=" + ("b" if a.d3d9 == "builtin" else "n")})
+        if a.wine:
+            env["WINE"] = a.wine
+        t0 = time.time()
+        rhino = subprocess.Popen([str(wv.LAUNCHER), "--version", a.version, "/nosplash"],
+                                 env=env, stdout=open(out / "rhino.log", "wb"), stderr=subprocess.STDOUT)
         if subprocess.run(xshot + ["wait", "Rhino " + a.version, "300"], env=env,
                           capture_output=True).returncode:
             summary["error"] = "Rhino's main window did not appear"
@@ -114,23 +127,29 @@ def main():
             wv.screenshot(env, out / "error.png")
     finally:
         settings_file.write_bytes(settings_text)
-        subprocess.run([env["RHINO_WINESERVER"], "-k"], env=dict(env, WINEPREFIX=str(prefix)), capture_output=True)
-        try:
-            rhino.wait(30)
-        except subprocess.TimeoutExpired:
-            rhino.kill()
-        wv.stop(screen)
+        subprocess.run([wineserver, "-k"], env=dict(os.environ, WINEPREFIX=str(prefix)), capture_output=True)
+        if rhino is not None:
+            try:
+                rhino.wait(30)
+            except subprocess.TimeoutExpired:
+                rhino.kill()
+        if screen is not None:
+            wv.stop(screen)
 
     res = tdir / "result.json"
     summary["script"] = json.loads(res.read_text()) if res.exists() else None
+    shutil.rmtree(tdir, ignore_errors=True)
     crash = list(prefix.glob("drive_c/users/*/Desktop/RhinoDotNetCrash.txt"))
     summary["crash_log"] = [str(c) for c in crash if c.stat().st_mtime != crash_before.get(str(c))]
+    summary["sizes_ok"] = sizes_ok(summary["steps"])
     (out / "summary.json").write_text(json.dumps(summary, indent=1))
     ok = (len(summary["steps"]) == len(STEPS) and all(s["ok"] for s in summary["steps"].values())
-          and not summary["crash_log"] and "error" not in summary and (summary["script"] or {}).get("ok"))
+          and summary["sizes_ok"] and not summary["crash_log"] and "error" not in summary
+          and (summary["script"] or {}).get("ok"))
     print(tag, "WPF tier", (summary["script"] or {}).get("tier"))
     for st, s in summary["steps"].items():
         print("  %-12s %s" % (st, s))
+    print("  window sizes changed as asked:", summary["sizes_ok"])
     if "error" in summary:
         print("  error:", summary["error"])
     if summary["script"] and summary["script"].get("error"):

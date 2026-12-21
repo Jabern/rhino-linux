@@ -389,25 +389,29 @@ if [ "$DXVK_DEPLOYED" -eq 0 ]; then
     DXVK_SHA256="784eb023fb8da8868aa562c30ef5562989211fc9fda6bc5155d95e28049fccc7"
 
     mkdir -p "$DXVK_CACHE_DIR"
-    if [ ! -f "$DXVK_TARBALL" ] || ! verify_sha256 "$DXVK_SHA256" "$DXVK_TARBALL"; then
+    # A failed or wrong download must not stop the deploy (set -e): the fallbacks
+    # below take over, and only a checked archive is ever unpacked.
+    if [ -f "$DXVK_TARBALL" ] && ! verify_sha256 "$DXVK_SHA256" "$DXVK_TARBALL"; then
+        rm -f "$DXVK_TARBALL"
+    fi
+    if [ ! -f "$DXVK_TARBALL" ]; then
         temp_dl="$DXVK_TARBALL.part.$$"
         if command -v curl >/dev/null 2>&1; then
-            curl -fL --retry 3 --retry-delay 5 --retry-all-errors -o "$temp_dl" "$DXVK_URL"
+            curl -fL --retry 3 --retry-delay 5 --retry-all-errors -o "$temp_dl" "$DXVK_URL" || true
         elif command -v wget >/dev/null 2>&1; then
-            wget --tries=4 --waitretry=5 -O "$temp_dl" "$DXVK_URL"
+            wget --tries=4 --waitretry=5 -O "$temp_dl" "$DXVK_URL" || true
         fi
-        if verify_sha256 "$DXVK_SHA256" "$temp_dl"; then
+        if [ -f "$temp_dl" ] && verify_sha256 "$DXVK_SHA256" "$temp_dl"; then
             mv -f "$temp_dl" "$DXVK_TARBALL"
         else
-            echo "Warning: DXVK download verification failed." >&2
+            echo "Warning: DXVK 2.4 could not be downloaded or failed its checksum." >&2
             rm -f "$temp_dl"
         fi
     fi
 
     if [ -f "$DXVK_TARBALL" ]; then
         temp_extract="$(mktemp -d)"
-        tar -xzf "$DXVK_TARBALL" -C "$temp_extract"
-        if deploy_dxvk_from_dir "$temp_extract/dxvk-2.4/x64"; then
+        if tar -xzf "$DXVK_TARBALL" -C "$temp_extract" && deploy_dxvk_from_dir "$temp_extract/dxvk-2.4/x64"; then
             DXVK_DEPLOYED=1
         fi
         rm -rf "$temp_extract"
@@ -416,12 +420,16 @@ fi
 
 # Without the download (offline), a DXVK already in the prefix stays
 if [ "$DXVK_DEPLOYED" -eq 0 ] && is_dxvk_dll "$SYSTEM32_DIR/d3d11.dll"; then
-    echo "      Keeping the DXVK already in the prefix." >&2
+    if grep -qa "v2\.4" "$SYSTEM32_DIR/d3d11.dll"; then
+        echo "      Keeping the DXVK 2.4 already in the prefix." >&2
+    else
+        echo "      Warning: keeping the DXVK already in the prefix, which isn't the tested 2.4;" >&2
+        echo "      run Repair again when online to replace it." >&2
+    fi
     DXVK_DEPLOYED=1
 fi
 
 if [ "$DXVK_DEPLOYED" -eq 0 ]; then
-    echo "      Using the host's DXVK instead (untested with Rhino)..." >&2
     for candidate in \
         "/usr/lib/dxvk/x64" \
         "/usr/share/dxvk/x64" \
@@ -429,6 +437,7 @@ if [ "$DXVK_DEPLOYED" -eq 0 ]; then
         "/usr/lib/wine/dxvk/x86_64-windows" \
         "/usr/share/dxvk/x86_64"; do
         if deploy_dxvk_from_dir "$candidate"; then
+            echo "      Warning: used the host's DXVK from $candidate, untested with Rhino." >&2
             DXVK_DEPLOYED=1
             break
         fi

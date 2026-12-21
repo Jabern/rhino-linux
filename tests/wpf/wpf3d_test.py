@@ -4,23 +4,37 @@
 # do (issue #16), then maximizes, restores, minimizes and resizes it. Before each
 # step's screenshot it writes step-<name>.ready and waits for run_wpf3d.py's
 # step-<name>.done. Writes result.json at the end.
-import clr, json, os, time, traceback
-clr.AddReference("PresentationFramework")
-clr.AddReference("PresentationCore")
-clr.AddReference("WindowsBase")
-import System
-import Rhino
-from System.Windows import Window, WindowState
-from System.Windows.Controls import Viewport3D
-from System.Windows.Media import Colors, SolidColorBrush, Color
-from System.Windows.Media.Media3D import (Model3DGroup, GeometryModel3D, MeshGeometry3D, DiffuseMaterial,
-                                          PerspectiveCamera, DirectionalLight, AmbientLight, ModelVisual3D,
-                                          Point3D, Vector3D, Point3DCollection)
-from System.Windows.Media import Int32Collection
-
+import json, os, time, traceback
 DIR = r"C:\users\Public\wpf3dtest"
-TITLE = "WPF3D test window"
 log = {"steps": [], "tier": None}
+
+
+def finish():
+    with open(os.path.join(DIR, "result.json"), "w") as f:
+        json.dump(log, f)
+    open(os.path.join(DIR, "all.done"), "w").close()
+
+
+try:
+    import clr
+    clr.AddReference("PresentationFramework")
+    clr.AddReference("PresentationCore")
+    clr.AddReference("WindowsBase")
+    import System
+    import Rhino
+    from System.Windows import Window, WindowState
+    from System.Windows.Controls import Viewport3D
+    from System.Windows.Media import Colors, SolidColorBrush, Color
+    from System.Windows.Media.Media3D import (Model3DGroup, GeometryModel3D, MeshGeometry3D, DiffuseMaterial,
+                                              PerspectiveCamera, DirectionalLight, AmbientLight, ModelVisual3D,
+                                              Point3D, Vector3D, Point3DCollection)
+    from System.Windows.Media import Int32Collection
+except Exception:
+    log["error"] = traceback.format_exc()
+    finish()
+    raise
+
+TITLE = "WPF3D test window"
 
 
 def pump(seconds):
@@ -87,6 +101,4 @@ try:
     log["ok"] = True
 except Exception:
     log["error"] = traceback.format_exc()
-with open(os.path.join(DIR, "result.json"), "w") as f:
-    json.dump(log, f)
-open(os.path.join(DIR, "all.done"), "w").close()
+finish()
