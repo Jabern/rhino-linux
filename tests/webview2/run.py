@@ -94,6 +94,12 @@ def send_input(env, ready, out):
                                    stderr=subprocess.STDOUT, timeout=60)
                 except subprocess.TimeoutExpired:
                     f.write("timed out\n")
+            with open(out / (ready.stem + ".pixels.txt"), "w") as f:
+                try:
+                    subprocess.run([sys.executable, str(HERE / "xshot.py"), "pixels"], env=env, stdout=f,
+                                   stderr=subprocess.STDOUT, timeout=60)
+                except subprocess.TimeoutExpired:
+                    f.write("timed out\n")
         if want.get("probe"):  # the screen's pixel there (the page's colour if it shows)
             try:
                 from PIL import Image
