@@ -9,6 +9,9 @@ from the environment).
   x.py win ID FILE     one window's pixels
   x.py mask TITLE      the mapped client titled exactly TITLE and the X events selected on it
                        by all clients: Wine selects KeyPress and ButtonPress on its windows
+  x.py xtree           every X window under the root: id, map state, geometry, title
+  x.py pixels          for each viewable X window of at least 600x400: its pixel at (w/2, 300)
+                       read from the window itself (offscreen windows' own contents)
 """
 import os, sys, time
 from PIL import Image
@@ -114,6 +117,35 @@ def mask(title):
     return 1
 
 
+def xtree(w=None, depth=0):
+    w = w or root
+    try:
+        g, a = w.get_geometry(), w.get_attributes()
+        state = {0: "unmapped", 1: "unviewable", 2: "viewable"}.get(a.map_state, a.map_state)
+        print("%s0x%x %s %dx%d+%d+%d %r" % ("  " * depth, w.id, state, g.width, g.height, g.x, g.y, name(w)))
+        for c in w.query_tree().children:
+            xtree(c, depth + 1)
+    except Exception as e:  # a window that went meanwhile
+        print("%s0x%x gone (%s)" % ("  " * depth, w.id, type(e).__name__))
+
+
+def pixels(w=None, depth=0):
+    w = w or root
+    try:
+        g, a = w.get_geometry(), w.get_attributes()
+        if a.map_state == 2 and g.width >= 600 and g.height >= 400 and w != root:
+            try:
+                raw = w.get_image(g.width // 2, min(300, g.height // 2), 1, 1, X.ZPixmap, 0xFFFFFFFF).data
+                px = tuple(raw[2::-1]) if len(raw) >= 3 else None  # BGRX
+            except Exception as e:
+                px = type(e).__name__
+            print("%s0x%x %dx%d+%d+%d pixel %s" % ("  " * depth, w.id, g.width, g.height, g.x, g.y, px))
+        for c in w.query_tree().children:
+            pixels(c, depth + 1)
+    except Exception:
+        pass
+
+
 cmd = sys.argv[1]
 if cmd == "tree":
     tree()
@@ -123,5 +155,9 @@ elif cmd == "shot":
     shot(sys.argv[2])
 elif cmd == "win":
     win(sys.argv[2], sys.argv[3])
+elif cmd == "xtree":
+    xtree()
+elif cmd == "pixels":
+    pixels()
 elif cmd == "mask":
     sys.exit(mask(sys.argv[2]))
