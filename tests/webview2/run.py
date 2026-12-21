@@ -220,7 +220,6 @@ def main():
     shutil.rmtree(tdir, ignore_errors=True)
     tdir.mkdir(parents=True)
     shutil.copy(HERE / "rhino_wv2_tests.py", tdir)
-    (tdir / "mode.txt").write_text(a.mode)  # the browser: native (WebView2-Linux) or edge
     # Rhino runs the script as a startup command: Wine quotes a /runscript="..." argument
     # in a way Rhino doesn't parse, and Rhino 9's command autocomplete loses typed keys.
     # Rhino 9 has no RunPythonScript; its script editor runs a file.

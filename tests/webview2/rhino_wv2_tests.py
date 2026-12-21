@@ -15,10 +15,6 @@ from Microsoft.Web.WebView2.Core import CoreWebView2WebResourceContext
 
 DIR = r"C:\users\Public\wv2test"
 RESULTS = os.path.join(DIR, "results.json")
-try:  # the browser run.py runs the tests with: native (WebView2-Linux) or edge
-    MODE = open(os.path.join(DIR, "mode.txt")).read().strip()
-except IOError:
-    MODE = ""
 results = []
 
 
@@ -532,8 +528,7 @@ def _():
             f.write("\n".join(lines) + "\n")
 
     def page_shows(form, step, px, text):
-        # Edge sometimes shows a docked or floated page late, or black until its window is resized
-        # (as after a re-dock, README.md): known for Edge only, and only that black
+        # a page that shows late passes, with a note
         if blue(px):
             return
         pump_until(lambda: False, 5)
@@ -541,9 +536,7 @@ def _():
         if blue(later):
             masks.append("%s: the page came after 5 s more" % step)
             return
-        text = "the page is gone from the %s WebView: %s; 5 s later %s" % (step, text, later)
-        assert MODE == "edge" and px == [0, 0, 0] and later == [0, 0, 0], text
-        masks.insert(0, "KNOWN FAIL (Edge, README.md): " + text)
+        assert False, "the page is gone from the %s WebView: %s; 5 s later %s" % (step, text, later)
     try:
         src = InputForm("WV2 dock source", wv)
         wv.LoadHtml("<title>dock</title><body style='background:#36c'><h1>docked WebView</h1></body>")
@@ -612,14 +605,9 @@ def _():
             user32.SetWindowPos(host, None, 0, 0, dst.form.Width + 1, dst.form.Height, 0x0002 | 0x0004)  # NOMOVE | NOZORDER
             pump_until(lambda: False, 3)
             resized = dst.check_input("re-docked-resized", need, probe=wv)[3]
-            text = ("the page is gone from the re-docked WebView: %s; 5 s later %s; redrawn %s; form moved 1 px %s; "
-                    "dock 1 px wider %s" % (t, later, redrawn, moved, resized))
-            # Edge's page stays black, with 38 v2 as with v3 (README.md): known, but only that black;
-            # WebView2-Linux's page must come back.
-            if MODE == "edge" and redocked == [0, 0, 0] and redrawn == [0, 0, 0]:
-                masks.insert(0, "KNOWN FAIL (Edge, README.md): " + text)
-            else:
-                assert False, text
+            # with 38 v2 and v3 Edge's page stayed black here, until the dock was resized (README.md)
+            assert False, ("the page is gone from the re-docked WebView: %s; 5 s later %s; redrawn %s; "
+                           "form moved 1 px %s; dock 1 px wider %s" % (t, later, redrawn, moved, resized))
     finally:
         if docked[0]:  # a failed docked step: make it a top-level form again before closing
             user32.SetWindowLongW(h, GWL_STYLE, signed(style))
