@@ -1010,7 +1010,7 @@ class Window(Adw.ApplicationWindow):
                                                  "Switch to software if they flicker, stay black or crash Rhino. "
                                                  "Rhino 7 always draws them in software.")
         choices = [("", "GPU", "Direct3D on your graphics card"),
-                   ("software", "Software", "Drawn by the CPU: slower, independent of the GPU (plug-ins' WPF 3D views still use it)")]
+                   ("software", "Software", "Drawn by the CPU: slower; plug-ins' WPF 3D views still use the GPU")]
         row = Adw.ComboRow(title="Drawing", model=Gtk.StringList.new([c[1] for c in choices]))
         index = 1 if read_config().get("RHINO_WPF") == "software" else 0
         row.set_selected(index)

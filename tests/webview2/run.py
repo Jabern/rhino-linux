@@ -98,40 +98,36 @@ def start_screen(out):
 
 
 def stop(proc):
-    """Stops the hidden screen: dbus-run-session, mutter and everything under them.
-    mutter can outlive dbus-run-session, keep the screen's name and lock, and make the
-    next run's screen fail to start, so it waits for each process and kills what's left."""
-    def descendants(pid):
-        kids = []
+    """Stops the hidden screen: dbus-run-session, mutter and everything they started.
+    start_screen() puts them in a session of their own, so every process in it has
+    proc.pid as its process group, even mutter after dbus-run-session has exited (it
+    then keeps the screen's name and lock, and the next run's screen fails to start).
+    Signals the group, waits until no member is left, and kills what's left."""
+    def members():
+        found = []
         for p in filter(str.isdigit, os.listdir("/proc")):
             try:
-                ppid = int(open("/proc/%s/stat" % p).read().rsplit(")", 1)[1].split()[1])
-            except (OSError, IndexError, ValueError):
+                fields = open("/proc/%s/stat" % p).read().rsplit(")", 1)[1].split()
+            except (OSError, IndexError):
                 continue
-            if ppid == pid:
-                kids += [int(p)] + descendants(int(p))
-        return kids
-    def alive(pid):
-        try:
-            return open("/proc/%d/stat" % pid).read().rsplit(")", 1)[1].split()[0] != "Z"
-        except (OSError, IndexError):
-            return False
-    pids = [proc.pid] + descendants(proc.pid)
+            if int(fields[2]) == proc.pid and fields[0] != "Z":   # pgrp, state
+                found.append(int(p))
+        return found
     for sig in (signal.SIGTERM, signal.SIGKILL):
-        for pid in pids:
-            try:
-                os.kill(pid, sig)
-            except OSError:
-                pass
+        try:
+            os.killpg(proc.pid, sig)
+        except OSError:
+            pass
         try:
             proc.wait(5)
         except Exception:
             pass
         end = time.time() + 10
-        while time.time() < end and any(alive(p) for p in pids):
+        while time.time() < end and members():
             time.sleep(0.2)
-        if not any(alive(p) for p in pids):
+        if not members():
             return
+    print("warning: the hidden screen's processes %s did not exit" % members(), file=sys.stderr)
 
 
 def main():
