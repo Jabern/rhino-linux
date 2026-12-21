@@ -1,5 +1,5 @@
 diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
-index d0c2145..5e563ce 100644
+index d0c21459..00d0915b 100644
 --- a/dlls/ntdll/loader.c
 +++ b/dlls/ntdll/loader.c
 @@ -198,6 +198,8 @@ static RTL_BITMAP tls_bitmap;
@@ -22,7 +22,7 @@ index d0c2145..5e563ce 100644
      /* wait until init is called for inserting into InInitializationOrderModuleList */
  
      if (!(nt->OptionalHeader.DllCharacteristics & IMAGE_DLLCHARACTERISTICS_NX_COMPAT))
-@@ -2052,6 +2056,55 @@ NTSTATUS WINAPI LdrUnlockLoaderLock( ULONG flags, ULONG_PTR magic )
+@@ -2052,6 +2056,60 @@ NTSTATUS WINAPI LdrUnlockLoaderLock( ULONG flags, ULONG_PTR magic )
  }
  
  
@@ -31,19 +31,24 @@ index d0c2145..5e563ce 100644
 + *
 + * Look up an export of a loaded module without the loader_section, the way
 + * Windows does. Returns FALSE when the loader_section is needed: the module
-+ * is not in the module tree, or the export is forwarded.
++ * is not in the module tree, is not attached yet, or the export is forwarded.
 + */
 +static BOOL find_export_unlocked( HMODULE module, const ANSI_STRING *name, ULONG ord,
 +                                  void **address, NTSTATUS *status )
 +{
 +    const IMAGE_EXPORT_DIRECTORY *exports;
++    RTL_BALANCED_NODE *node;
 +    const DWORD *functions;
 +    DWORD exp_size, ordinal;
 +    BOOL ret = FALSE;
 +    void *proc;
 +
 +    RtlAcquireSRWLockShared( &module_tree_lock );
-+    if (!rtl_rb_tree_get( &base_address_index_tree, module, base_address_compare )) goto done;
++    if (!(node = rtl_rb_tree_get( &base_address_index_tree, module, base_address_compare ))) goto done;
++    /* a module that is still loading (imports not fixed up, DllMain not run) or failing
++     * to load: the loader_section path waits for its load to end */
++    if (!(CONTAINING_RECORD( node, LDR_DATA_TABLE_ENTRY, BaseAddressIndexNode )->Flags & LDR_PROCESS_ATTACHED))
++        goto done;
 +
 +    ret = TRUE;
 +    *status = STATUS_PROCEDURE_NOT_FOUND;
@@ -78,7 +83,7 @@ index d0c2145..5e563ce 100644
  /******************************************************************
   *		LdrGetProcedureAddress  (NTDLL.@)
   */
-@@ -2061,7 +2114,15 @@ NTSTATUS WINAPI LdrGetProcedureAddress(HMODULE module, const ANSI_STRING *name,
+@@ -2061,7 +2119,15 @@ NTSTATUS WINAPI LdrGetProcedureAddress(HMODULE module, const ANSI_STRING *name,
      NTSTATUS ret = STATUS_PROCEDURE_NOT_FOUND;
      struct import_context context = { .module = module, .dynamic = TRUE };
  
@@ -95,7 +100,7 @@ index d0c2145..5e563ce 100644
  
      /* check if the module itself is invalid to return the proper error */
      if (!(context.importer = get_modref( module ))) ret = STATUS_DLL_NOT_FOUND;
-@@ -2297,7 +2358,9 @@ static NTSTATUS build_module( LPCWSTR load_path, const UNICODE_STRING *nt_name,
+@@ -2297,7 +2363,9 @@ static NTSTATUS build_module( LPCWSTR load_path, const UNICODE_STRING *nt_name,
              RemoveEntryList(&wm->ldr.InLoadOrderLinks);
              RemoveEntryList(&wm->ldr.InMemoryOrderLinks);
              RemoveEntryList(&wm->ldr.HashLinks);
@@ -105,7 +110,7 @@ index d0c2145..5e563ce 100644
  
              /* FIXME: there are several more dangling references
               * left. Including dlls loaded by this dll before the
-@@ -4012,7 +4075,9 @@ static void free_modref( WINE_MODREF *wm )
+@@ -4012,7 +4080,9 @@ static void free_modref( WINE_MODREF *wm )
      RemoveEntryList(&wm->ldr.InLoadOrderLinks);
      RemoveEntryList(&wm->ldr.InMemoryOrderLinks);
      RemoveEntryList(&wm->ldr.HashLinks);

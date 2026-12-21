@@ -266,7 +266,9 @@ feature they fix:
   acquire that can't freeze Rhino, faster start (Rhino 8 ready in about 6 s
   instead of 12.6 s), Rhino 7's Technical display mode (its first frame in 54 s
   instead of 6 minutes), Rhino 9 opening models stored in the prefix, WPF
-  drawn on the GPU when it has more than 4 GiB, no loader-lock hangs.
+  drawn on the GPU when it has more than 4 GiB, and two loader-lock deadlocks
+  that Revit on Linux hit (a model open hung in 2 of 3 tries without the fix)
+  no longer happen.
 - **Cloud Zoo, licensing and the Script Editor**: WebView2 with GPU
   DirectComposition, ECDSA sign-in keys, WMI across apartments, HTML dialogs,
   Cloud Zoo licenses for plug-ins such as VisualARQ.

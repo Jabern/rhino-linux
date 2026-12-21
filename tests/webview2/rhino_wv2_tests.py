@@ -199,10 +199,59 @@ def _():
     return "ok"
 
 
-def load_through_filter(tag, handler, tick=None):
-    """Navigates to https://www.rhino3d.com/ with a WebResourceRequested filter for
-    http*://* on every resource type, as Revit's Account Details dialog adds, and the
-    given handler on it. tick() is called while waiting (to complete deferrals)."""
+class LocalServer(object):
+    """A tiny HTTP server on 127.0.0.1 for the filter tests, polled from the UI thread:
+    it records each request's arrival time, path and headers, so a test can check what
+    really reached the network. Browsers may open idle connections, so it reads only
+    what has arrived and never blocks."""
+    PAGE = "<title>Rhino local test</title><body>local</body>"
+
+    def __init__(self):
+        import System.Net, System.Net.Sockets
+        self.listener = System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0)
+        self.listener.Start()
+        self.port = self.listener.LocalEndpoint.Port
+        self.conns, self.requests = [], []  # requests: (time, path, {lower-case header: value})
+
+    def poll(self):
+        while self.listener.Pending():
+            self.conns.append([self.listener.AcceptTcpClient(), ""])
+        for c in list(self.conns):
+            client, text = c
+            try:
+                n = client.Available
+                if n:
+                    buf = System.Array.CreateInstance(System.Byte, n)
+                    got = client.GetStream().Read(buf, 0, n)
+                    c[1] = text = text + System.Text.Encoding.ASCII.GetString(buf, 0, got)
+                if "\r\n\r\n" not in text:
+                    continue
+                lines = text.split("\r\n\r\n")[0].split("\r\n")
+                headers = dict((k.strip().lower(), v.strip()) for k, _, v in
+                               (l.partition(":") for l in lines[1:]))
+                path = lines[0].split(" ")[1] if len(lines[0].split(" ")) > 1 else ""
+                self.requests.append((time.time(), path, headers))
+                body = self.PAGE if path.startswith("/?") else ""
+                status = "200 OK" if body else "404 Not Found"
+                data = System.Text.Encoding.UTF8.GetBytes(
+                    "HTTP/1.1 %s\r\nContent-Type: text/html\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+                    % (status, len(body), body))
+                client.GetStream().Write(data, 0, data.Length)
+            except Exception:
+                pass  # a connection the browser dropped
+            client.Close()
+            self.conns.remove(c)
+
+    def stop(self):
+        for client, _ in self.conns:
+            client.Close()
+        self.listener.Stop()
+
+
+def load_through_filter(url, handler, tick=None, title_word="Rhino"):
+    """Navigates to url with a WebResourceRequested filter for http*://* on every
+    resource type, as Revit's Account Details dialog adds, and the given handler on it.
+    tick() is called while waiting (to complete deferrals, serve local requests)."""
     from Microsoft.Web.WebView2.Core import CoreWebView2WebResourceContext as Ctx
     core, seen, done, errors = b[0].core, [], [], []
     def on_req(s, e):
@@ -217,18 +266,21 @@ def load_through_filter(tag, handler, tick=None):
         if tick:
             tick()
         return bool(done)
-    url = "https://www.rhino3d.com/?wv2filter=" + tag
     core.AddWebResourceRequestedFilter("http*://*", Ctx.All)
-    core.WebResourceRequested += on_req
-    core.NavigationCompleted += on_done
     try:
-        core.Navigate(url)
-        pump_until(wait, 60)
-        # let a failed navigation's retry end here, not in the next test
-        pump_until(lambda: tick() if tick else False, 1 if done and done[0][0] else 4)
+        core.WebResourceRequested += on_req
+        try:
+            core.NavigationCompleted += on_done
+            try:
+                core.Navigate(url)
+                pump_until(wait, 60)
+                # let a failed navigation's retry end here, not in the next test
+                pump_until(lambda: tick() if tick else False, 1 if done and done[0][0] else 4)
+            finally:
+                core.NavigationCompleted -= on_done
+        finally:
+            core.WebResourceRequested -= on_req
     finally:
-        core.NavigationCompleted -= on_done
-        core.WebResourceRequested -= on_req
         core.RemoveWebResourceRequestedFilter("http*://*", Ctx.All)
     title = b[0].wv.DocumentTitle
     detail = "NavigationCompleted %r, title %r, %d requests through the handler (first %s)" % (
@@ -237,32 +289,73 @@ def load_through_filter(tag, handler, tick=None):
     assert any(u.startswith(url) for u in seen), "the page's request never reached the handler; " + detail
     assert done, "no NavigationCompleted; " + detail
     assert done[0][0], "navigation failed; " + detail
-    assert title and "Rhino" in title, "not the page's title; " + detail
+    assert title and title_word in title, "not the page's title; " + detail
     return detail
+
+
+def nonce():
+    return "%d" % (time.time() * 1000)
+
+
+def rhino3d(tag):
+    return "https://www.rhino3d.com/?wv2filter=%s-%s" % (tag, nonce())
 
 
 @test("filter http*://*, handler does nothing: https page loads")
 def _():
-    return load_through_filter("none", lambda e: None)
+    return load_through_filter(rhino3d("none"), lambda e: None)
 
 
-@test("filter http*://*, handler takes a deferral, completes it later: https page loads")
+@test("filter http*://*, handler takes a deferral, completes it later: page loads, request waits")
 def _():
-    pending = []
+    pending, completed = [], []  # completed: (time, uri)
     def handler(e):
-        pending.append((time.time(), e.GetDeferral()))
-    def tick():
-        while pending and time.time() - pending[0][0] > 0.2:
-            pending.pop(0)[1].Complete()
-        return False
-    return load_through_filter("deferral", handler, tick)
+        pending.append((time.time(), str(e.Request.Uri), e.GetDeferral()))
+    def complete_due(delay):
+        while pending and time.time() - pending[0][0] >= delay:
+            t, uri, d = pending.pop(0)
+            completed.append((time.time(), uri))
+            d.Complete()
+    try:
+        detail = load_through_filter(rhino3d("deferral"), handler, lambda: complete_due(0.2))
+        # the request must reach the network only after Complete(): hold a local page's
+        # request 1 s and see when the server gets it
+        srv = LocalServer()
+        try:
+            url = "http://127.0.0.1:%d/?wv2filter=deferral-%s" % (srv.port, nonce())
+            def tick():
+                srv.poll()
+                complete_due(1.0)
+            load_through_filter(url, handler, tick)
+        finally:
+            srv.stop()
+    finally:
+        while pending:  # never leave a request held
+            pending.pop(0)[2].Complete()
+    done_at = [t for t, uri in completed if uri.startswith(url)]
+    got_at = [t for t, path, h in srv.requests if path.startswith("/?wv2filter=deferral")]
+    assert done_at, "the local page's deferral was never completed"
+    assert got_at, "the local server never got the page's request"
+    assert got_at[0] >= done_at[0], "the request reached the server %.2f s before Complete()" % (done_at[0] - got_at[0])
+    return "%s; the local page's request reached the server %.2f s after Complete()" % (
+        detail, got_at[0] - done_at[0])
 
 
-@test("filter http*://*, handler adds a request header: https page loads")
+@test("filter http*://*, handler adds a request header: page loads, header is sent")
 def _():
     def handler(e):
         e.Request.Headers.SetHeader("X-WV2-Test", "1")
-    return load_through_filter("header", handler)
+    detail = load_through_filter(rhino3d("header"), handler)
+    srv = LocalServer()
+    try:
+        url = "http://127.0.0.1:%d/?wv2filter=header-%s" % (srv.port, nonce())
+        load_through_filter(url, handler, srv.poll)
+    finally:
+        srv.stop()
+    page = [h for t, path, h in srv.requests if path.startswith("/?wv2filter=header")]
+    assert page, "the local server never got the page's request"
+    assert page[0].get("x-wv2-test") == "1", "header not sent; the server got %r" % sorted(page[0])
+    return detail + "; the local server got X-WV2-Test: 1"
 
 
 @test("navigation events: NavigationCompleted with IsSuccess")
@@ -324,6 +417,112 @@ def _():
         pump_until(lambda: False, 1)
         times.append(round(time.time() - t0, 1))
     return "seconds per open: %r" % times
+
+
+class InputForm(object):
+    """A form with a text box and a button above its content, to see that X key and button
+    events still reach it: run.py presses a key in it and clicks the button at each step."""
+    def __init__(self, title, content=None):
+        self.title, self.clicks = title, [0]
+        self.text, self.keys = ef.TextBox(Width=300), []
+        self.text.KeyDown += lambda s, e: self.keys.append(e.KeyChar)
+        self.button = ef.Button(Text="Click", Width=200, Height=60)
+        self.button.Click += lambda s, e: self.clicks.__setitem__(0, self.clicks[0] + 1)
+        top = ef.StackLayout(Orientation=ef.Orientation.Horizontal, Spacing=20, Padding=ed.Padding(20))
+        top.Items.Add(ef.StackLayoutItem(self.button))
+        top.Items.Add(ef.StackLayoutItem(self.text))
+        layout = ef.TableLayout()
+        layout.Rows.Add(ef.TableRow(ef.TableCell(top)))
+        row = ef.TableRow(ef.TableCell(content or ef.Panel()))
+        row.ScaleHeight = True
+        layout.Rows.Add(row)
+        self.form = ef.Form(Title=title, ClientSize=ed.Size(900, 650), Content=layout)
+        self.form.Show()
+
+    def check_input(self, step, need=(True, True)):
+        """Has run.py press a key in the text box and click the button. The window's X event
+        mask must select key and button events; the key and the click must arrive where
+        need says so. Returns (key came, click came, text)."""
+        self.text.Text = ""
+        self.clicks[0] = 0
+        del self.keys[:]
+        self.form.BringToFront()
+        self.text.Focus()
+        pump_until(lambda: False, 1)
+        for f in ("ready", "done"):
+            p = os.path.join(DIR, "input-%s.%s" % (step, f))
+            if os.path.exists(p):
+                os.remove(p)
+        # screen coordinates, the X root window's at 96 dpi as on the test screen
+        loc = self.button.PointToScreen(ed.PointF(self.button.Width / 2.0, self.button.Height / 2.0))
+        ready = os.path.join(DIR, "input-%s.ready" % step)
+        with open(ready + ".tmp", "w") as f:
+            json.dump({"title": self.title, "x": int(loc.X), "y": int(loc.Y)}, f)
+        os.rename(ready + ".tmp", ready)
+        done = os.path.join(DIR, "input-%s.done" % step)
+        assert pump_until(lambda: os.path.exists(done), 60), "run.py never sent the input"
+        pump_until(lambda: self.clicks[0] > 0 and "w" in self.keys, 5)
+        sent = json.load(open(done))
+        assert sent.get("window"), "run.py found no X window titled %r (visible %s); X windows:\n%s" % (
+            self.title, self.form.Visible, sent.get("tree"))
+        key, click = "w" in self.keys, self.clicks[0] > 0
+        text = "%s: key %s, click %s, X event mask %s" % (step, "came" if key else "lost",
+                                                         "came" if click else "lost", sent.get("mask"))
+        assert sent.get("keys") and sent.get("buttons") and (key or not need[0]) and (click or not need[1]), text
+        return key, click, text
+
+
+@test("dock and float: windows a WebView moves into still take keys and clicks")
+def _():
+    # As Rhino docks a panel: the window holding a WebView becomes a child of another
+    # window, then a top-level window again. Each time the WebView's X window moves to
+    # the X window of its new top-level window (patch 38), which must keep its input.
+    import ctypes
+    user32 = ctypes.windll.user32
+    GWL_STYLE, WS_CHILD, WS_POPUP, WS_CAPTION, WS_THICKFRAME = -16, 0x40000000, 0x80000000, 0xC00000, 0x40000
+    user32.GetWindowLongW.restype = ctypes.c_long
+    signed = lambda v: ctypes.c_long(v - (1 << 32) if v >= 1 << 31 else v)
+    wv = ef.WebView()
+    loaded = []
+    wv.DocumentLoaded += lambda s, e: loaded.append(1)
+    src = dst = h = style = None
+    docked = [False]
+    masks = []
+    try:
+        src = InputForm("WV2 dock source", wv)
+        wv.LoadHtml("<title>dock</title><body style='background:#36c'><h1>docked WebView</h1></body>")
+        assert pump_until(lambda: loaded, 60), "DocumentLoaded never came"
+        dst = InputForm("WV2 dock target")
+        # Before docking: what reaches a form here at all. Rhino 9 delivers no input to forms
+        # while the Script Editor runs this script, so there only the X event masks are checked.
+        k, c, t = src.check_input("before", need=(False, False))
+        masks.append(t)
+        need = (k, c)
+        h, host = ctypes.c_void_p(int(src.form.NativeHandle.ToInt64())), ctypes.c_void_p(
+            int(dst.form.NativeHandle.ToInt64()))
+        style = user32.GetWindowLongW(h, GWL_STYLE) & 0xFFFFFFFF
+        user32.SetWindowLongW(h, GWL_STYLE, signed((style & ~(WS_POPUP | WS_CAPTION | WS_THICKFRAME)) | WS_CHILD))
+        docked[0] = True
+        assert user32.SetParent(h, host), "SetParent into the target failed"
+        user32.SetWindowPos(h, None, 0, 120, 880, 500, 0x0040 | 0x0004)  # SWP_SHOWWINDOW | SWP_NOZORDER
+        pump_until(lambda: False, 2)
+        masks.append(dst.check_input("docked", need)[2])
+        # the style first, so Wine sees a top-level style when it makes the X window
+        user32.SetWindowLongW(h, GWL_STYLE, signed(style))
+        user32.SetParent(h, None)
+        docked[0] = False
+        user32.SetWindowPos(h, None, 100, 100, 900, 700, 0x0040 | 0x0004 | 0x0020)  # | SWP_FRAMECHANGED
+        pump_until(lambda: False, 2)
+        masks.append(src.check_input("floated", need)[2])
+        assert wv.ExecuteScript("return document.title") == "dock", "the WebView lost its page"
+    finally:
+        if docked[0]:  # a failed docked step: make it a top-level form again before closing
+            user32.SetWindowLongW(h, GWL_STYLE, signed(style))
+            user32.SetParent(h, None)
+        for f in (src, dst):
+            if f:
+                f.form.Close()
+    return "; ".join(masks)
 
 
 save(done=True)
