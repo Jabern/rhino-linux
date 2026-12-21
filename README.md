@@ -108,7 +108,7 @@ starting Rhino from a terminal, for example `RHINO_SCALE=150 rhino-linux`.
 | **Graphics card** | with several graphics cards, the one Rhino draws with (it can hang at its start screen on the wrong one) | `RHINO_GPU=4080` (part of its name) |
 | **OpenGL** | your driver's own OpenGL, or [Zink](https://docs.mesa3d.org/drivers/zink.html) (Mesa's OpenGL on Vulkan) for the viewports of Rhino 7 and 8 | `RHINO_GL=zink` |
 | **Web panels** | the browser behind Rhino 8 and 9's Script Editor, web panels and account sign-in: [WebView2-Linux](https://github.com/Jabern/WebView2-Linux) (a Linux Chromium embedded by Wine, the default), or Microsoft's Edge WebView2 running in Wine | `RHINO_WEBVIEW=edge` |
-| **Panels and dialogs** | Rhino's WPF panels and dialogs on the GPU (the default), or drawn in software if they flicker, stay black or crash Rhino. In software, WPF 3D views in plug-ins (e.g. Octopus) stay white | `RHINO_WPF=software` |
+| **Panels and dialogs** | Rhino's WPF panels and dialogs on the GPU (the default), or drawn in software if they flicker, stay black or crash Rhino (WPF 3D views in plug-ins, e.g. Octopus, still use the GPU) | `RHINO_WPF=software` |
 
 With **Dark** Windows colors, the file names and tabs of Rhino's start screen are
 hard to read: Rhino draws that window white and its text in the Windows colors,
@@ -259,7 +259,7 @@ Then pick the GPU under **Tools › Options › Rhino Render**, in **Device sett
 ## What the patches do
 
 Stock Wine crashes, shows blank panels or misplaces windows with Rhino. This
-project keeps 37 patches for Wine 12.0-rc1 (in [`patches/`](patches)), one per
+project keeps 38 patches for Wine 12.0-rc1 (in [`patches/`](patches)), one per
 feature they fix:
 
 - **Stability and speed**: `std::system_error`, a Vulkan
