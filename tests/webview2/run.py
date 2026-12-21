@@ -89,8 +89,11 @@ def send_input(env, ready, out):
         screenshot(env, out / (ready.stem + ".png"))
         if want.get("xtree"):  # every X window, for a step that failed
             with open(out / (ready.stem + ".xtree.txt"), "w") as f:
-                subprocess.run([sys.executable, str(HERE / "xshot.py"), "xtree"], env=env, stdout=f,
-                               stderr=subprocess.STDOUT, timeout=60)
+                try:
+                    subprocess.run([sys.executable, str(HERE / "xshot.py"), "xtree"], env=env, stdout=f,
+                                   stderr=subprocess.STDOUT, timeout=60)
+                except subprocess.TimeoutExpired:
+                    f.write("timed out\n")
         if want.get("probe"):  # the screen's pixel there (the page's colour if it shows)
             try:
                 from PIL import Image

@@ -523,14 +523,18 @@ def _():
         assert user32.SetParent(h, host), "SetParent into the target failed"
         user32.SetWindowPos(h, None, 0, 120, 880, 500, 0x0040 | 0x0004)  # SWP_SHOWWINDOW | SWP_NOZORDER
         pump_until(lambda: False, 2)
-        masks.append(dst.check_input("docked", need, probe=wv)[2])
+        k, c, t, px = dst.check_input("docked", need, probe=wv)
+        masks.append(t)
+        assert blue(px), "the page is gone from the docked WebView: " + t
         # the style first, so Wine sees a top-level style when it makes the X window
         user32.SetWindowLongW(h, GWL_STYLE, signed(style))
         user32.SetParent(h, None)
         docked[0] = False
         user32.SetWindowPos(h, None, 100, 100, 900, 700, 0x0040 | 0x0004 | 0x0020)  # | SWP_FRAMECHANGED
         pump_until(lambda: False, 2)
-        masks.append(src.check_input("floated", need, probe=wv)[2])
+        k, c, t, px = src.check_input("floated", need, probe=wv)
+        masks.append(t)
+        assert blue(px), "the page is gone from the floated WebView: " + t
         assert wv.ExecuteScript("return document.title") == "dock", "the WebView lost its page"
         # floated in a frame window of its own
         frame = InputForm("WV2 float frame")
@@ -558,11 +562,14 @@ def _():
             user32.RedrawWindow(h, None, None, 0x0185)  # RDW_INVALIDATE | ERASE | ALLCHILDREN | UPDATENOW
             pump_until(lambda: False, 3)
             redrawn = dst.check_input("re-docked-redrawn", need, probe=wv, xtree=True)[3]
-            text = "the page is gone from the re-docked WebView: %s; 5 s later %s; redrawn %s" % (
-                t, later, redrawn)
-            # Edge's page stays black, with 38 v2 as with v3: its X window is left in an X window of
-            # the destroyed frame (README.md). Known; WebView2-Linux's page must come back.
-            if MODE == "edge":
+            user32.SetWindowPos(host, None, 0, 0, dst.form.Width + 1, dst.form.Height, 0x0002 | 0x0004)  # NOMOVE | NOZORDER
+            pump_until(lambda: False, 3)
+            resized = dst.check_input("re-docked-resized", need, probe=wv)[3]
+            text = "the page is gone from the re-docked WebView: %s; 5 s later %s; redrawn %s; dock 1 px wider %s" % (
+                t, later, redrawn, resized)
+            # Edge's page stays black, with 38 v2 as with v3 (README.md): known, but only that black;
+            # WebView2-Linux's page must come back.
+            if MODE == "edge" and redocked == [0, 0, 0] and redrawn == [0, 0, 0]:
                 masks.insert(0, "KNOWN FAIL (Edge, README.md): " + text)
             else:
                 assert False, text
