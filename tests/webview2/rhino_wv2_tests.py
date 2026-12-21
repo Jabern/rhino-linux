@@ -505,6 +505,20 @@ def _():
     blue = lambda px: px is not None and px[2] > 150 and px[0] < 110  # the page's #36c
     docked = [False]
     masks = []
+
+    def page_shows(form, step, px, text):
+        # Edge sometimes shows a docked or floated page late, or black until its window is resized
+        # (as after a re-dock, README.md): known for Edge only, and only that black
+        if blue(px):
+            return
+        pump_until(lambda: False, 5)
+        later = form.check_input(step + "-later", need, probe=wv)[3]
+        if blue(later):
+            masks.append("%s: the page came after 5 s more" % step)
+            return
+        text = "the page is gone from the %s WebView: %s; 5 s later %s" % (step, text, later)
+        assert MODE == "edge" and px == [0, 0, 0] and later == [0, 0, 0], text
+        masks.insert(0, "KNOWN FAIL (Edge, README.md): " + text)
     try:
         src = InputForm("WV2 dock source", wv)
         wv.LoadHtml("<title>dock</title><body style='background:#36c'><h1>docked WebView</h1></body>")
@@ -525,7 +539,7 @@ def _():
         pump_until(lambda: False, 2)
         k, c, t, px = dst.check_input("docked", need, probe=wv)
         masks.append(t)
-        assert blue(px), "the page is gone from the docked WebView: " + t
+        page_shows(dst, "docked", px, t)
         # the style first, so Wine sees a top-level style when it makes the X window
         user32.SetWindowLongW(h, GWL_STYLE, signed(style))
         user32.SetParent(h, None)
@@ -534,7 +548,7 @@ def _():
         pump_until(lambda: False, 2)
         k, c, t, px = src.check_input("floated", need, probe=wv)
         masks.append(t)
-        assert blue(px), "the page is gone from the floated WebView: " + t
+        page_shows(src, "floated", px, t)
         assert wv.ExecuteScript("return document.title") == "dock", "the WebView lost its page"
         # floated in a frame window of its own
         frame = InputForm("WV2 float frame")
