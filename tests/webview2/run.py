@@ -231,7 +231,7 @@ def main():
     screen, senv = start_screen(out)
     env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY",)}
     env.update(senv)
-    env.update({"RHINO_PREFIX": str(prefix), "RHINO_WEBVIEW": a.mode, "RHINO_VERSION": a.version,
+    env.update({"RHINO_CRASH_WINDOW": "0", "RHINO_PREFIX": str(prefix), "RHINO_WEBVIEW": a.mode, "RHINO_VERSION": a.version,
                 "WV2HOST_LOG": str(out / "wv2host.log")})
     wine = a.wine or config_wine()
     wine_dir = str(Path(wine).resolve().parent.parent)  # bin/wine -> the Wine folder

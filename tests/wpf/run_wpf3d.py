@@ -87,7 +87,7 @@ def main():
         screen, senv = wv.start_screen(out)
         env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY",)}
         env.update(senv)
-        env.update({"RHINO_PREFIX": str(prefix), "RHINO_VERSION": a.version, "RHINO_WPF": a.wpf,
+        env.update({"RHINO_CRASH_WINDOW": "0", "RHINO_PREFIX": str(prefix), "RHINO_VERSION": a.version, "RHINO_WPF": a.wpf,
                     "RHINO_WINESERVER": wineserver,
                     "WINEDLLOVERRIDES": "d3d9=" + ("b" if a.d3d9 == "builtin" else "n")})
         if a.wine:

@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Runs Rhino for tools/rhino-linux and opens the crash window if it crashed.
+
+  rhino-watch.py --prefix P --version 9 --rhino-dir DIR --launcher PATH -- COMMAND...
+
+Passes the command's output on, and keeps the start and the end of it for the report. A
+normal exit, --stop or a killed Wine opens nothing: only a crash file, a crash dump or
+Wine's own crash output counts. RHINO_CRASH_WINDOW=0 turns this off (the tests do).
+"""
+import argparse, collections, importlib.util, json, os, re, signal, subprocess, sys, threading, time
+from pathlib import Path
+
+HERE = Path(os.path.realpath(__file__)).parent
+HEAD, TAIL = 300, 3000
+
+
+def load(name, file):
+    spec = importlib.util.spec_from_file_location(name, HERE / file)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def quiet(*cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=20).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def file_version(exe):
+    """FileVersion from an .exe's version resource."""
+    try:
+        m = re.search(rb"F\0i\0l\0e\0V\0e\0r\0s\0i\0o\0n\0(?:\0\0)+((?:[0-9.]\0)+)", Path(exe).read_bytes())
+        return m.group(1).decode("utf-16-le") if m else "?"
+    except OSError:
+        return "?"
+
+
+def app_version():
+    app = "io.github.jabern.RhinoOnLinux.metainfo.xml"
+    for f in (HERE.parent.parent / "metainfo" / app, HERE.parent / "flatpak" / app):
+        if f.exists():
+            m = re.search(r'<release version="([\d.]+)"', f.read_text())
+            if m:
+                return m.group(1)
+    return "?"
+
+
+def facts(a, wine):
+    env = os.environ
+    gpus = [l.split("\t", 1)[1] for l in quiet(sys.executable, "-I", str(HERE / "list-gpus.py")).splitlines() if "\t" in l]
+    webview = env.get("RHINO_WEBVIEW") or "native"
+    wv = Path(wine).parent.parent / "lib/wine-webview2/version"
+    return {"Rhino": file_version(Path(a.rhino_dir) / "Rhino.exe"),
+            "Rhino on Linux": app_version() + (" (Flatpak)" if env.get("FLATPAK_ID") else ""),
+            "Wine": quiet(wine, "--version") or "?",
+            "WebView2": "none (Rhino 7)" if a.version == "7" else "Microsoft Edge" if webview == "edge" else
+                        "WebView2-Linux, Chromium " + (wv.read_text().strip() if wv.exists() else "?"),
+            "WPF drawing": "software" if a.version == "7" else env.get("RHINO_WPF") or "GPU",
+            "OpenGL": env.get("RHINO_GL") or "driver",
+            "Graphics": "; ".join(gpus) or "?",
+            "System": quiet("sh", "-c", "f=/run/host/os-release; [ -f $f ] || f=/etc/os-release; . $f; echo $PRETTY_NAME") +
+                      ", Linux " + os.uname().release,
+            "Desktop": "%s, %s" % (env.get("XDG_CURRENT_DESKTOP", "?"), env.get("XDG_SESSION_TYPE", "?"))}
+
+
+def fallback(part, a, prefix):
+    """What to restart Rhino with: {"env": {...}, "label": ...}, or None when there is
+    nothing else to try or it is in use already."""
+    env = os.environ
+    edge = next(Path(prefix).glob("drive_c/Program Files (x86)/Microsoft/EdgeWebView*/Application/*/msedgewebview2.exe"), None)
+    if part == "webview" and a.version != "7" and env.get("RHINO_WEBVIEW") != "edge" and edge:
+        return {"env": {"RHINO_WEBVIEW": "edge"}, "label": "Microsoft's WebView2"}
+    if part == "wpf" and a.version != "7" and env.get("RHINO_WPF") != "software":
+        return {"env": {"RHINO_WPF": "software"}, "label": "software drawing"}
+    if part == "graphics" and a.version in ("7", "8"):
+        if env.get("RHINO_GL") == "zink":
+            return {"env": {"RHINO_GL": ""}, "label": "the graphics driver's OpenGL"}
+        return {"env": {"RHINO_GL": "zink"}, "label": "Mesa's OpenGL (Zink)"}
+    return None
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    for name in ("--prefix", "--version", "--rhino-dir", "--launcher"):
+        ap.add_argument(name, required=True)
+    ap.add_argument("command", nargs=argparse.REMAINDER)
+    a = ap.parse_args()
+    command = a.command[1:] if a.command[:1] == ["--"] else a.command
+    since = time.time() - 1
+    head, tail = [], collections.deque(maxlen=TAIL)
+    child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    def pump():
+        for line in child.stdout:
+            (head if len(head) < HEAD else tail).append(line)
+            try:
+                sys.stdout.buffer.write(line)
+                sys.stdout.buffer.flush()
+            except (OSError, ValueError):
+                pass        # whoever read our output has gone; Rhino keeps running
+    reader = threading.Thread(target=pump, daemon=True)
+    reader.start()
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, lambda n, _f: child.poll() is None and child.send_signal(n))
+    status = child.wait()
+    reader.join(3)          # wineserver and helpers may hold the pipe open: don't wait for them
+    code = status if status >= 0 else 128 - status
+    try:
+        state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "rhino-linux"
+        state.mkdir(parents=True, exist_ok=True)
+        log = state / ("rhino-%s.log" % a.version)
+        log.write_bytes(b"".join(head + ([b"...\n"] if len(tail) == TAIL else []) + list(tail)))
+        cr = load("crash_report", "rhino-crash-report.py")
+        res = cr.analyse(a.prefix, log, since, status)
+        if not res["crashed"]:
+            return code
+        info = facts(a, command[0])
+        info["Exit status"] = str(status)
+        res.update(title=cr.redact(cr.title_of(res, info)), report=cr.report(res, info, cr.read(log)),
+                   issue_url=cr.issue_url(res, info), version=a.version, launcher=a.launcher,
+                   fallback=fallback(res["part"], a, a.prefix))
+        out = state / "crash.json"
+        out.write_text(json.dumps({k: v for k, v in res.items() if k not in ("crash", "fault")}))
+        print("rhino-linux: Rhino crashed (%s)" % cr.NAMES[res["part"]], file=sys.stderr)
+        subprocess.Popen([sys.executable, str(HERE / "rhino-crash-window.py"), str(out)], start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception as e:      # the report must never be what fails for the user
+        print("rhino-linux: no crash report: %s" % e, file=sys.stderr)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

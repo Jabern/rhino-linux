@@ -841,11 +841,20 @@ if [ -n "$PREPARE" ]; then
 fi
 
 cd "$RHINO_DIR"
+# rhino-watch.py runs Rhino and opens a window if it crashed (restart, report);
+# RHINO_CRASH_WINDOW=0 starts Rhino without it.
+watch=()
+watch_py="$(find_asset rhino-watch.py)"
+if [ "${RHINO_CRASH_WINDOW:-1}" != 0 ] && [ -n "$watch_py" ] && command -v python3 >/dev/null 2>&1; then
+    export RHINO_WEBVIEW RHINO_GL RHINO_WPF    # for the report, and what to try next
+    watch=(python3 "$watch_py" --prefix "$WINEPREFIX" --version "$RHINO_MAJOR" --rhino-dir "$RHINO_DIR"
+           --launcher "$(readlink -f "${BASH_SOURCE[0]}")" --)
+fi
 # RHINO_RUNSCRIPT="<Rhino command macro>": run it once Rhino has started (the shader
 # warm-up uses it). Rhino reads /runscript="..." from its raw command line, and Wine
 # quotes an argument with spaces in a way Rhino doesn't parse, so a batch file passes it.
 if [ -n "${RHINO_RUNSCRIPT:-}" ]; then
     rhino_write_start_bat "$RHINO_RUNSCRIPT" "${args[@]}"
-    exec "$WINE_BIN" cmd /c 'C:\users\Public\rhino-linux-start.bat'
+    exec ${watch[@]+"${watch[@]}"} "$WINE_BIN" cmd /c 'C:\users\Public\rhino-linux-start.bat'
 fi
-exec "$WINE_BIN" "C:\\Program Files\\$RHINO_NAME\\System\\Rhino.exe" "${args[@]}"
+exec ${watch[@]+"${watch[@]}"} "$WINE_BIN" "C:\\Program Files\\$RHINO_NAME\\System\\Rhino.exe" "${args[@]}"

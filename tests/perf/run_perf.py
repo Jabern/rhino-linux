@@ -75,7 +75,7 @@ def main():
     screen, senv = wv.start_screen(out)
     env = {k: v for k, v in os.environ.items() if k != "WAYLAND_DISPLAY"}
     env.update(senv)
-    env.update({"RHINO_PREFIX": str(prefix), "RHINO_VERSION": a.version,
+    env.update({"RHINO_CRASH_WINDOW": "0", "RHINO_PREFIX": str(prefix), "RHINO_VERSION": a.version,
                 "XDG_CACHE_HOME": str(caches / "xdg"), "__GL_SHADER_DISK_CACHE_PATH": str(caches / "nvidia")})
     if a.dxvk_conf:
         env["RHINO_DXVK_CONF"] = str(Path(a.dxvk_conf).resolve())
