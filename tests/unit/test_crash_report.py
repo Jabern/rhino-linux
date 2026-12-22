@@ -72,6 +72,15 @@ class CrashReport(unittest.TestCase):
         self.assertTrue(self.run_with(WEBVIEW, claims=self.p)["crashed"])
         self.assertFalse(self.run_with(claims=self.p)["crashed"])
 
+    def test_two_rhinos_and_a_killed_one(self):
+        f = self.desk / "RhinoDotNetCrash.txt"
+        self.run_with(WEBVIEW); old = time.time() - 60; os.utime(f, (old, old)); self.since = old - 60
+        self.assertFalse(self.run_with(claims=self.p)["crashed"])               # the other one, closed normally
+        self.assertTrue(self.run_with(status=3, claims=self.p)["crashed"])      # the one that crashed
+        f.unlink()
+        self.assertFalse(self.run_with(log=FAULT_GL, status=-9)["crashed"])     # killed, after a helper's crash
+        self.assertFalse(self.run_with(log=FAULT_GL + "x\n" * 500, status=1)["crashed"])
+
     def test_plugin_before_what_called_it(self):
         r = self.run_with("[ERROR] X: System.Exception: no\n   at Acme.Panel.Show()\n   at System.Windows.Interop.HwndTarget.Foo()\n")
         self.assertEqual((r["part"], r["plugin"], r["sure"]), ("plugin", "Acme", True))
@@ -91,6 +100,15 @@ class CrashReport(unittest.TestCase):
                      "path=/home/jane/Dokumente/Geheim/план.txt", r"'D:\Jobs\O'Brien tower.3dm'", r"C:\Users\Jane Doe\source\x",
                      "Licensed to Jane Doe", "https://accounts.rhino3d.com/oauth2/token?code=abc123SECRET", "~/Secret Client/x",
                      "file:///home/jane/Secret%20Client/villa.html", "jane.doe@example.com JANE on janes-box",
+                     "Importing Smith Residence.gltf", "villa Smith.3dm_backup", "/usr/lib/wine: opening 'Smith tower.dwg'",
+                     r"[C:\Program Files\Rhino 9\System\RhinoCore.dll] cannot open Smith tower.dwg", "Jobs/dev/Smith tower.3dm",
+                     r"C:\windows\Temp\Secret Client\villa.tmp", r"Z:\Program Files\Smith Residence\a.dll", "/dev/disk/by-label/CLIENT-ACME",
+                     "/etc/NetworkManager/system-connections/ACME-WiFi.nmconnection", "/usr/lib/../../home/x/Secret/a.so",
+                     r"\Device\HarddiskVolume2\Users\jane\Secret Client\x", r"\??\unix\home\jane\Secret Client", r"Documents\Secret Client\villa.3dm",
+                     r"%USERPROFILE%\Secret Client", "$HOME/Secret Client", "-I/home/jane/Secret Client", r"path:\\fileserver01\Smith",
+                     "smb://fileserver01/Smith Residence/x", "http://zoo.acme-corp.local:80/x", "Authorization: Bearer abc123", "access_token=abc123",
+                     'L"villa Smith - Rhinoceros 9"', "jane_doe2 Jane-Marie DoeJane",
+                     r"   at Acme2.X.Y() in D:\Work\Smith Residence\X.cs:line 5".replace("Acme2", "Tool"),
                      "Could not open villa Smith.3dm", "villa Smith.3dm - Rhino 9", r"D:/Work/Smith Residence/a",
                      r'C:\Program Files\Rhino 9\System\Rhino.exe "D:\Secret\villa.3dm"',
                      r'C:\Program Files\Rhino 9\System\Rhino.exe "villa Smith.3dm"', r"\\?\D:\Secret\villa"):
@@ -101,8 +119,13 @@ class CrashReport(unittest.TestCase):
     def test_useful_text_stays(self):
         for line in (r"at Eto.X.Y() in D:\BuildAgent\work\dujour\WebView2Handler.cs:line 592", "=>0 0x006 in nvoglv64 (+0x1234567)",
                      r"C:\Program Files\Rhino 9\System\RhinoCore.dll", "/usr/lib/libGLX_nvidia.so.0", "n/a and read/write",
-                     "Exception from HRESULT: 0x88980406", "- Desktop: GNOME, wayland"):
+                     "Exception from HRESULT: 0x88980406", "- Desktop: GNOME, wayland", "   at Python.Runtime.Py.Import(String name)",
+                     "   at Rhino.AI.UI.AIPanel.Svg.Show()", "Rhino.exe /nosplash", "See RhinoDotNetCrash.txt on the desktop",
+                     "pack://application:,,,/RhinoWindows;component/x.xaml", "   at A.B() in /_/src/libraries/X.cs:line 5",
+                     "   at A.B() in C:/BuildAgent/work/X.cs:line 5", "0128:err:module:import_dll Library x.dll not found",
+                     "wine: Unhandled page fault on read access to 0000000000000000 at address 00006FFFF1234567 (thread 0128), starting debugger..."):
             self.assertEqual(cr.redact(line, user="jane", host="janes-box", full_name="Jane Doe"), line)
+        self.assertIn(":line 5", cr.redact(r"   at A.B() in D:\a\Eto\X.cs:line 5", user="jane", host="b", full_name=""))
         self.assertEqual(cr.redact("https://accounts.rhino3d.com/x?y", user="jane", host="b", full_name=""), "https://accounts.rhino3d.com")
 
     def test_issue_address(self):

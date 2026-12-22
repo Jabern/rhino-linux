@@ -19,7 +19,12 @@ ENV_PREFIX="${RHINO_PREFIX:-${WINEPREFIX:-}}"
 
 # What this was started with, for the crash window's restart (rhino-watch.py)
 start_env=""
-if [ "${RHINO_CRASH_WINDOW:-1}" != 0 ]; then start_env="$(env -0 | base64 -w0 2>/dev/null)" || start_env=""; fi
+if [ "${RHINO_CRASH_WINDOW:-1}" != 0 ]; then 
+    # through the broker: the one from before the first launcher
+    start_env="${RHINO_START_ENV:-}"
+    [ -n "$start_env" ] && [ -n "${RHINO_BROKER_CHILD:-}" ] || start_env="$(env -0 | base64 -w0 2>/dev/null)" || start_env=""
+fi
+unset RHINO_START_ENV
 [ "${#start_env}" -lt 100000 ] || start_env=""
 
 # Locate companion asset directory
@@ -505,6 +510,7 @@ fi
 if use_broker; then
     rc=0; python3 "$BROKER" claim "$WINEPREFIX" "$$" || rc=$?   # kept while this launcher lives
     if [ "$rc" -eq 4 ]; then
+        export RHINO_START_ENV="$start_env"
         rc=0; forward_to_broker "$WINEPREFIX" "${ORIG_ARGS[@]}" || rc=$?
         exit "$rc"
     fi

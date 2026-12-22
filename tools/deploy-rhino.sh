@@ -834,6 +834,11 @@ else
     echo "      keeping your edited DXVK settings ($DATA_DIR/dxvk-rhino.conf)"
     cp -f "$SCRIPT_DIR/dxvk-rhino.conf" "$shipped"
 fi
+# the version, for crash reports (rhino-watch.py)
+for metainfo in "$SCRIPT_DIR/../flatpak" "$SCRIPT_DIR/../../metainfo"; do
+    metainfo="$metainfo/io.github.jabern.RhinoOnLinux.metainfo.xml"
+    if [ -f "$metainfo" ]; then cp -f "$metainfo" "$DATA_DIR/"; break; fi
+done
 for asset in "msedgewebview2-stub.exe" "windows-fonts.reg" "windows-colors-dark.reg" "windows-colors-light.reg" "rhino9-256.png" "rhino9-icon.png" "rhino-versions.sh" "rhino-hip.sh" "rhino-warmup.py" "rhino-precompile.py" "list-gpus.py" "rhino-watch.py" "rhino-crash-report.py" "rhino-crash-window.py"; do
     if [ -f "$SCRIPT_DIR/$asset" ]; then
         cp -f "$SCRIPT_DIR/$asset" "$DATA_DIR/$asset"

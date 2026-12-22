@@ -39,7 +39,7 @@ def file_version(exe):
 
 def app_version():
     app = "io.github.jabern.RhinoOnLinux.metainfo.xml"
-    for f in (HERE.parent.parent / "metainfo" / app, HERE.parent / "flatpak" / app):
+    for f in (HERE.parent.parent / "metainfo" / app, HERE.parent / "flatpak" / app, HERE / app):
         if f.exists():
             m = re.search(r'<release version="([\d.]+)"', f.read_text())
             if m:
@@ -122,8 +122,14 @@ def main():
                 pass        # nobody reads our output; keep emptying Rhino's
     reader = threading.Thread(target=pump, daemon=True)
     reader.start()
+    stopped = []
+
+    def forward(n, _frame):
+        stopped.append(n)
+        if child.poll() is None:
+            child.send_signal(n)
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(sig, lambda n, _f: child.poll() is None and child.send_signal(n))
+        signal.signal(sig, forward)
     status = child.wait()
     ended = time.time()
     reader.join(0.3)        # the last lines; wineserver and helpers may keep the pipe open
@@ -133,9 +139,10 @@ def main():
         state.mkdir(parents=True, exist_ok=True)
         log = state / ("rhino-%s.log" % a.version)
         with open(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+            os.fchmod(f.fileno(), 0o600)
             f.write(b"".join(head + ([b"...\n"] if len(tail) == TAIL else []) + list(tail)))
         cr = load("crash_report", "rhino-crash-report.py")
-        res = cr.analyse(a.prefix, log, since, status, ended, state)
+        res = cr.analyse(a.prefix, log, since, -stopped[0] if stopped else status, ended, state)
         if not res["crashed"]:
             return code
         info = facts(a, command[0])
@@ -143,10 +150,15 @@ def main():
         res.update(title=cr.redact(cr.title_of(res, info)), report=cr.report(res, info, cr.read(log)),
                    issue_url=cr.issue_url(res, info), version=a.version, launcher=a.launcher,
                    fallback=fallback(res["part"], a, a.prefix, res["evidence"]))
+        print("rhino-linux: Rhino crashed (%s)" % cr.NAMES[res["part"]], file=sys.stderr)
+        if not importlib.util.find_spec("gi"):
+            text = state / "crash-report.txt"
+            text.write_text(res["report"])
+            print("rhino-linux: the report is in %s" % text, file=sys.stderr)
+            return code
         fd, out = tempfile.mkstemp(prefix="crash-", suffix=".json", dir=state)     # the window removes it
         with open(fd, "w") as f:
             f.write(json.dumps({k: v for k, v in res.items() if k not in ("crash", "fault")}))
-        print("rhino-linux: Rhino crashed (%s)" % cr.NAMES[res["part"]], file=sys.stderr)
         subprocess.Popen([sys.executable, str(HERE / "rhino-crash-window.py"), out], start_new_session=True,
                          env=start_env(packed) if packed else None,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

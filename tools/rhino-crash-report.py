@@ -26,12 +26,15 @@ RULES = [
 ]
 NOT_PLUGINS = re.compile(r"^(System|MS|Microsoft|Rhino\w*|Eto|McNeel|Ed|Interop|Internal|Windows|Accessibility|"
                          r"Grasshopper\w*|GH_IO|RMA|DynamicClass|ZooClient|CloudZoo\w*|IronPython|Python|GhPython|Mono|"
-                         r"Newtonsoft|Xceed)\b")
+                         r"Newtonsoft|Xceed|SharpDX|Jint|lambda_method\d*|InvokeStub_\w*)\b")
 # Wine's and .NET's own crash lines, not a script or library that prints similar words
 FAULT = re.compile(r"^(?:wine: Unhandled |Unhandled exception: |Unhandled exception\. |terminate called |"
                    r"(?:[0-9a-f]+:)*err:(?:seh|virtual):.*(?:virtual_setup_exception|stack overflow|nested exception))", re.M)
 TOP_FRAMES = 6          # what failed is at the top of the stack; below is who called it
-CRASH_TO_EXIT = 300     # s; a crash file older than this at exit isn't why Rhino ended
+# Rhino can end with status 0 after a crash. Then the crash file must be this fresh (s):
+# an older one is another Rhino's, or from a crash this one survived.
+CRASH_TO_EXIT = 30
+LOG_END = 300           # lines; Wine's crash output further up isn't why Rhino ended
 
 
 def read(path, limit=2_000_000):
@@ -44,9 +47,8 @@ def read(path, limit=2_000_000):
     return data.decode("utf-8", "replace").lstrip("\ufeff")
 
 
-def newest(prefix, name, since, ended, claims):
-    """The newest NAME on the prefix's desktop written during this run and shortly before
-    its end. Prefixes share the desktop, so with several Rhinos open each file counts for
+def newest(prefix, name, oldest, claims):
+    """The newest NAME on the prefix's desktop written since OLDEST. Prefixes share the desktop, so with several Rhinos open each file counts for
     the first one that ends: claims is a folder that remembers them."""
     found = []
     for f in Path(prefix).glob("drive_c/users/*/Desktop/" + name):
@@ -54,14 +56,17 @@ def newest(prefix, name, since, ended, claims):
             found.append((f.stat().st_mtime_ns, f))
         except OSError:
             pass
-    found = [x for x in found if since <= x[0] / 1e9 and x[0] / 1e9 >= ended - CRASH_TO_EXIT]
+    found = [x for x in found if x[0] / 1e9 >= oldest]
     if not found:
         return None
     mtime, f = max(found)
     if claims:
         for old in Path(claims).glob("claimed-*"):
-            if old.stat().st_mtime < time.time() - 86400:
-                old.unlink(missing_ok=True)
+            try:
+                if old.stat().st_mtime < time.time() - 86400:
+                    old.unlink()
+            except OSError:
+                pass        # another Rhino's watcher removed it
         try:
             os.close(os.open(Path(claims) / ("claimed-%s-%d" % (name, mtime)), os.O_CREAT | os.O_EXCL, 0o600))
         except FileExistsError:
@@ -130,11 +135,13 @@ def rule_hit(text):
 
 def analyse(prefix, log_path, since, exit_status=0, ended=None, claims=None):
     ended = time.time() if ended is None else ended
-    text = newest(prefix, "RhinoDotNetCrash.txt", since, ended, claims)
+    oldest = since if exit_status > 0 else max(since, ended - CRASH_TO_EXIT)
+    text = newest(prefix, "RhinoDotNetCrash.txt", oldest, claims)
     crash = read(text).strip() if text else ""
-    dump = dump_text(newest(prefix, "RhinoCrashDump.dmp", since, ended, claims))
-    # helpers crash too, and Rhino goes on: Wine's output only counts if Rhino failed
-    wine = fault_output(read(log_path)) if exit_status else ""
+    dump = dump_text(newest(prefix, "RhinoCrashDump.dmp", oldest, claims))
+    # helpers crash too, and Rhino goes on: Wine's output only counts at the end of the log
+    # and if Rhino failed by itself (a negative status: a signal, as from --stop)
+    wine = fault_output("\n".join(read(log_path).splitlines()[-LOG_END:])) if exit_status > 0 else ""
     fault = "\n".join(x for x in (dump and "Rhino's crash dump: " + dump, wine) if x)
     res = {"crashed": bool(crash or fault), "part": "unknown", "sure": False, "plugin": "", "evidence": "",
            "exit_status": exit_status, "crash": crash, "fault": fault}
@@ -148,7 +155,7 @@ def analyse(prefix, log_path, since, exit_status=0, ended=None, claims=None):
         m = re.search(r"\b([\w-]+\.(?:rhp|gha))\b", backtrace, re.I)
         plugin = m.group(1) if m and not crash else ""
     res["plugin"] = plugin
-    for where, sure in (("\n".join([head] + top), not plugin), (dump, not plugin)):
+    for where, sure in (("" if at == 0 else "\n".join([head] + top), not plugin), (dump, not plugin)):
         hit = rule_hit(where)
         if hit:
             res.update(part=hit[0], evidence=hit[1], sure=sure)
@@ -162,17 +169,62 @@ def analyse(prefix, log_path, since, exit_status=0, ended=None, claims=None):
     return res
 
 
-# Paths that are the same on everyone's computer; every other path is taken out, with the
-# rest of its line, since names with spaces have no clear end.
-SAFE_WIN = r"[a-z]:[\\/]+(?:Program Files(?: \(x86\))?|windows|BuildAgent|ProgramData[\\/]+McNeel)[\\/]"
-SAFE_UNIX = r"/(?:usr|app|lib|lib64|proc|dev|etc|sys)/"
-PATHS = re.compile(r"(?:file:/+.*"
-                   r"|(?<![a-z])(?!" + SAFE_WIN + r")[a-z]:[\\/].*"
-                   r"|(?<![^\s\"'(=,;\[])\\\\+[^\s\\].*"
-                   r"|(?<![\w/.\\<>~-])(?!" + SAFE_UNIX + r")~?/[^\s/>].*)", re.I)
-FILES = re.compile(r"[^\\/\"<>|:*?\r\n]+(\.(?:3dm|3dmbak|rws|gh|ghx|dwg|dxf|stp|step|igs|iges|stl|obj|fbx|skp|3ds|ply|"
-                   r"pdf|rvt|ifc|dgn|ai|eps|svg|png|jpe?g|tiff?|bmp|hdr|exr|csv|txt|docx?|xlsx?|py|cs|vb|rhp|gha|zip))\b", re.I)
-KEEP_FILES = re.compile(r"^(?:RhinoDotNetCrash|RhinoCrashDump)\.", re.I)
+# Paths that are the same on everyone's computer stay readable; every other path is taken
+# out, with the rest of its line, since names with spaces have no clear end.
+SAFE = re.compile(r"(?<![\w])(?:c:[\\/]+(?:Program Files(?: \(x86\))?|windows(?![\\/]+temp)|ProgramData[\\/]+McNeel)"
+                  r"|[a-z]:[\\/]+BuildAgent|/(?:usr|app|lib|lib64)|/_)[\\/]"
+                  r"(?:(?!\.\.)[\w .()+\-\\/])*?\.(?:dll|exe|so(?:\.\d+)*|cs|rhp|gha|drv|sys|py|json|conf|cpp|c|h)\b", re.I)
+PATHS = re.compile(r"(?:file:/+"
+                   r"|(?<![a-z])[a-z]:[\\/]"
+                   r"|(?<![\w\\.)])\\\\*[\w?.$]"
+                   r"|(?<![\w\\/])(?:\.\.?|~|%\w+%|\$\{?HOME\}?|\w+)\\+[\w.]"
+                   r"|(?<![\w\\/])(?:\.\.?|~|%\w+%|\$\{?HOME\}?)/"
+                   r"|/(?:home|root|mnt|media|run|srv|tmp|var|opt|data|etc|dev|proc|usr|app)/"
+                   r"|(?<![\w/.\\<>:-])/[^\s/]+/).*", re.I)
+FILES = re.compile(r"[^\"<>|:*?\r\n]+(\.(?:3dm\w*|3mf|3ds|rws|rhl|rui|gh|ghx|ghdata|dwg|dxf|dgn|stp|step|igs|iges|sat|x_t|stl|obj|mtl|fbx|"
+                   r"gltf|glb|usdz?|usda|usdc|skp|ply|blend|max|c4d|pdf|rvt|ifc|ai|eps|svg|psd|png|jpe?g|webp|tiff?|bmp|hdr|exr|"
+                   r"csv|txt|md|rtf|docx?|xlsx?|pptx?|xml|json|html?|py|cs|vb|zip|7z|rar|log|bak|tmp))\b", re.I)
+KEEP_FILES = re.compile(r"\bRhinoDotNetCrash\.txt\b|\bRhinoCrashDump\.\w+", re.I)
+PUBLIC_HOSTS = re.compile(r"(?:^|\.)(?:mcneel\.com|rhino3d\.com|rhino3d\.education|food4rhino\.com|github\.com|microsoft\.com|"
+                          r"google\.com|openai\.com|anthropic\.com|w3\.org)$", re.I)
+SECRETS = re.compile(r"\b(authorization|bearer|\w*token|\w*password|passwd|\w*secret|api[_-]?key|licen[sc]e key)\b(\s*[:= ]\s*).+", re.I)
+FRAME = re.compile(r"^\s*at [^\s(]+\(")
+
+
+def redact_line(line, names):
+    kept = []
+
+    def keep(text):
+        kept.append(text)
+        return "\x01%d\x02" % (len(kept) - 1)
+
+    line = SAFE.sub(lambda m: keep(m.group(0)), line)
+    if FRAME.match(line):       # code; only its source file can name anything of the user's
+        line = re.sub(r"\) in (?!\x01).*?(:line \d+)?\s*$", lambda m: ") in <path>" + (m.group(1) or ""), line)
+    else:
+        line = KEEP_FILES.sub(lambda m: keep(m.group(0)), line)
+        line = re.sub(r"[\w.+%-]+@[\w-]+\.[\w.-]+", "<email>", line)
+        line = re.sub(r"\bpack://\S+", lambda m: keep(m.group(0)), line)
+        line = re.sub(r"\b(?:smb|s?ftp|nfs|davs?)://.*", "<address>", line, flags=re.I)
+        line = re.sub(r"\b(?!file:)([a-z][a-z0-9+.-]+)://([^\s\"'<>]*)", url_kept(keep), line, flags=re.I)
+        line = re.sub(r"(licen[sc]ed to|registered to|logged in as|signed in as)\b.*", r"\1 <user>", line, flags=re.I)
+        line = SECRETS.sub(r"\1\2<removed>", line)
+        line = re.sub(r"[^\"\n]* - (Rhino(?:ceros)? ?\d*)\b", r"<file> - \1", line)
+        line = PATHS.sub("<path>", line)
+        line = FILES.sub(r"<file>\1", line)
+        line = re.sub(r"\b(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))(?:\.\d{1,3}){2,3}\b", "<address>", line)
+        for name, sub in names:
+            # part of a longer word too (jane_doe2), unless the name is short
+            edge = (r"(?<![^\W\d_])", r"(?![^\W\d_])") if len(name) < 4 else ("", "")
+            line = re.sub(edge[0] + re.escape(name) + edge[1], sub, line, flags=re.I)
+    return re.sub("\x01(\\d+)\x02", lambda m: kept[int(m.group(1))], line)
+
+
+def url_kept(keep):
+    def sub(m):
+        host = re.split(r"[/?#]", m.group(2))[0].split("@")[-1]
+        return keep("%s://%s" % (m.group(1), host if PUBLIC_HOSTS.search(host.split(":")[0]) else "<address>"))
+    return sub
 
 
 def redact(text, user=None, host=None, full_name=None):
@@ -184,25 +236,13 @@ def redact(text, user=None, host=None, full_name=None):
             full_name = pwd.getpwuid(os.getuid()).pw_gecos.split(",")[0]
         except KeyError:
             full_name = ""
-    text = re.sub(r"[\w.+%-]+@[\w-]+\.[\w.-]+", "<email>", text)
-    text = re.sub(r"\b(https?|wss?)://([^\s/?#\"'<>@]+)[^\s\"'<>]*", lambda m: m.group(1) + ":\x01" + m.group(2), text, flags=re.I)
-    text = re.sub(r"(licen[sc]ed to|registered to|logged in as|signed in as)\b.*", r"\1 <user>", text, flags=re.I)
-    text = PATHS.sub("<path>", text)
-    out = []
-    for line in text.split("\n"):
-        # a source file in a stack frame of a safe path is no user's file
-        if not re.search(SAFE_WIN + "|" + SAFE_UNIX, line, re.I):
-            line = FILES.sub(lambda m: m.group(0) if KEEP_FILES.match(m.group(0).strip()) else "<file>" + m.group(1), line)
-        else:
-            line = re.sub(r"([\"'])[^\"'\\/]*(\.(?:3dm|gh|ghx))\b", r"\1<file>\2", line, flags=re.I)
-        out.append(line)
-    text = "\n".join(out).replace("\x01", "//")
-    names = [(full_name, "<user>"), (user, "<user>"), (host, "<computer>"), (host.split(".")[0], "<computer>")]
-    names += [(word, "<user>") for word in re.findall(r"\w{3,}", full_name)]
-    for name, sub in names:
-        if name and len(name) > 1 and name.lower() not in ("root", "user", "wine", "rhino", "linux", "localhost"):
-            text = re.sub(r"(?<![\w-])%s(?![\w-])" % re.escape(name), sub, text, flags=re.I)
-    return text
+    names = [(full_name, "<user>"), (user, "<user>"), (host, "<computer>"), (host.split(".")[0], "<computer>"),
+             (host[:15], "<computer>")] + [(word, "<user>") for word in re.findall(r"\w{3,}", full_name)]
+    generic = {"root", "user", "wine", "rhino", "linux", "localhost", "system", "line", "windows", "cachyos", "archlinux",
+               "arch", "fedora", "ubuntu", "debian", "pop-os", "nixos", "computer", "path", "file", "graphics", "crash"}
+    names = [(n, sub) for n, sub in names if len(n) > 1 and n.lower() not in generic]
+    text = text.replace("\x01", "").replace("\x02", "")
+    return "\n".join(redact_line(line, names) for line in text.split("\n"))
 
 
 NAMES = {"webview": "web panels (WebView2)", "wpf": "panels and windows (WPF)", "graphics": "3D graphics",
