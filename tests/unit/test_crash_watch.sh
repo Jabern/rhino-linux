@@ -44,6 +44,9 @@ check "restart gets the environment from before the launcher" \
     "$(python3 -c 'import json,sys; e=json.load(open(sys.argv[1])); print([k for k in ("WINEDLLOVERRIDES","RHINO_START_ENV","RHINO_BROKER_CHILD","WINEDLLPATH") if k in e])' "$T/state/rhino-linux/env.json")" "[]"
 start=$(date +%s%N); run crash >/dev/null
 check "no wait for helpers holding the output" "$([ $(( ($(date +%s%N) - start) / 1000000 )) -lt 2500 ] && echo yes || echo no)" yes
+check "started by a relative path" "$(cd "$T"; RHINO_PREFIX="$P" MODE=normal WINE="$T/bin/wine" RHINO_WINESERVER="$T/bin/wineserver" \
+    XDG_CONFIG_HOME="$T/cfg" XDG_DATA_HOME="$T/data" XDG_CACHE_HOME="$T/cache" XDG_STATE_HOME="$T/state" \
+    timeout 60 tools/rhino-linux --version 9 2>/dev/null | grep -c "a log line")" 1
 check "closed output doesn't block Rhino" "$(run flood closed)" 0
 rm -f "$P/drive_c/users/me/Desktop/RhinoDotNetCrash.txt"
 run crash edge >/dev/null;                     check "Edge in use already: no fallback" "$(field)" "webview None"

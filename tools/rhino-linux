@@ -852,6 +852,7 @@ if [ -n "$PREPARE" ]; then
     exit $prep_status
 fi
 
+launcher="$(readlink -f "${BASH_SOURCE[0]}")"      # before the cd: it can be a relative path
 cd "$RHINO_DIR"
 # rhino-watch.py runs Rhino and opens a window if it crashed (restart, report);
 # RHINO_CRASH_WINDOW=0 starts Rhino without it.
@@ -861,7 +862,7 @@ if [ "${RHINO_CRASH_WINDOW:-1}" != 0 ] && [ -n "$watch_py" ] && [ -n "$start_env
     export RHINO_START_ENV="$start_env"
     export RHINO_WEBVIEW RHINO_GL RHINO_WPF    # for the report, and what to try next
     watch=(python3 "$watch_py" --prefix "$WINEPREFIX" --version "$RHINO_MAJOR" --rhino-dir "$RHINO_DIR"
-           --launcher "$(readlink -f "${BASH_SOURCE[0]}")" --)
+           --launcher "$launcher" --)
 fi
 # RHINO_RUNSCRIPT="<Rhino command macro>": run it once Rhino has started (the shader
 # warm-up uses it). Rhino reads /runscript="..." from its raw command line, and Wine
