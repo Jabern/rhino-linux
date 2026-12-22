@@ -152,7 +152,14 @@ def start_screen(out):
     inner.chmod(0o755)
     env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY")}
     log = open(out / "mutter.log", "wb")
-    proc = subprocess.Popen(["dbus-run-session", "--", "mutter", "--wayland", "--headless",
+    # a bus that starts no services: a second xdg-document-portal would take over the
+    # desktop's /run/user/N/doc and remove it at the end, and then no Flatpak app starts
+    conf = out / "bus.conf"
+    conf.write_text('<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" '
+                    '"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">\n<busconfig><type>session</type>'
+                    '<listen>unix:tmpdir=/tmp</listen><auth>EXTERNAL</auth><policy context="default"><allow send_destination="*" eavesdrop="true"/>'
+                    '<allow eavesdrop="true"/><allow own="*"/></policy></busconfig>\n')
+    proc = subprocess.Popen(["dbus-run-session", "--config-file=" + str(conf), "--", "mutter", "--wayland", "--headless",
                              "--virtual-monitor", "1920x1080", "--wayland-display", "wv2test-wl",
                              "--", str(inner), str(envfile)],
                             env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
