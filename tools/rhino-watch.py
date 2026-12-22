@@ -4,10 +4,10 @@
   rhino-watch.py --prefix P --version 9 --rhino-dir DIR --launcher PATH -- COMMAND...
 
 Passes the command's output on, and keeps the start and the end of it for the report. A
-normal exit, --stop or a killed Wine opens nothing: only a crash file, a crash dump or
-Wine's own crash output counts. RHINO_CRASH_WINDOW=0 turns this off (the tests do).
+normal exit, --stop or a killed Wine opens nothing: only a crash file or dump of this run
+counts, or Wine's own crash output if Rhino also failed. RHINO_CRASH_WINDOW=0 turns this off (the tests do).
 """
-import argparse, collections, importlib.util, json, os, re, signal, subprocess, sys, threading, time
+import argparse, base64, collections, importlib.util, json, os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 HERE = Path(os.path.realpath(__file__)).parent
@@ -65,19 +65,38 @@ def facts(a, wine):
             "Desktop": "%s, %s" % (env.get("XDG_CURRENT_DESKTOP", "?"), env.get("XDG_SESSION_TYPE", "?"))}
 
 
-def fallback(part, a, prefix):
+def has_zink():
+    """As find_zink in tools/rhino-linux."""
+    return any(Path(j).exists() for j in ("/usr/lib/x86_64-linux-gnu/GL/glvnd/egl_vendor.d/50_mesa.json",
+                                          "/usr/share/glvnd/egl_vendor.d/50_mesa.json", "/etc/glvnd/egl_vendor.d/50_mesa.json")) and \
+        any(Path(d, "zink_dri.so").exists() for d in ("/usr/lib/x86_64-linux-gnu/GL/default/lib/dri", "/usr/lib/x86_64-linux-gnu/dri",
+                                                      "/usr/lib64/dri", "/usr/lib/dri"))
+
+
+def start_env(packed):
+    """The environment the launcher was started with. A restart needs that one: the
+    launcher's own additions (WINEDLLOVERRIDES, Zink's variables) would undo the fallback."""
+    env = dict(e.split("=", 1) for e in base64.b64decode(packed).decode("utf-8", "surrogateescape").split("\0") if "=" in e)
+    for key in ("RHINO_BROKER_CHILD", "RHINO_BROKER_CANCEL", "RHINO_RUNSCRIPT", "RHINO_START_ENV"):
+        env.pop(key, None)
+    return env
+
+
+def fallback(part, a, prefix, evidence=""):
     """What to restart Rhino with: {"env": {...}, "label": ...}, or None when there is
     nothing else to try or it is in use already."""
     env = os.environ
     edge = next(Path(prefix).glob("drive_c/Program Files (x86)/Microsoft/EdgeWebView*/Application/*/msedgewebview2.exe"), None)
-    if part == "webview" and a.version != "7" and env.get("RHINO_WEBVIEW") != "edge" and edge:
+    if part == "webview" and a.version != "7" and env.get("RHINO_WEBVIEW") != "edge" and \
+            env.get("RHINO_WEBVIEW2") != "0" and edge:
         return {"env": {"RHINO_WEBVIEW": "edge"}, "label": "Microsoft's WebView2"}
     if part == "wpf" and a.version != "7" and env.get("RHINO_WPF") != "software":
         return {"env": {"RHINO_WPF": "software"}, "label": "software drawing"}
-    if part == "graphics" and a.version in ("7", "8"):
+    if part == "graphics" and a.version in ("7", "8") and re.search("opengl|nvoglv|libGL|nvidia-gl|radeonsi|zink", evidence, re.I):
         if env.get("RHINO_GL") == "zink":
             return {"env": {"RHINO_GL": ""}, "label": "the graphics driver's OpenGL"}
-        return {"env": {"RHINO_GL": "zink"}, "label": "Mesa's OpenGL (Zink)"}
+        if has_zink():
+            return {"env": {"RHINO_GL": "zink"}, "label": "Mesa's OpenGL (Zink)"}
     return None
 
 
@@ -88,7 +107,8 @@ def main():
     ap.add_argument("command", nargs=argparse.REMAINDER)
     a = ap.parse_args()
     command = a.command[1:] if a.command[:1] == ["--"] else a.command
-    since = time.time() - 1
+    packed = os.environ.pop("RHINO_START_ENV", "")
+    since = time.time()
     head, tail = [], collections.deque(maxlen=TAIL)
     child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
@@ -96,35 +116,39 @@ def main():
         for line in child.stdout:
             (head if len(head) < HEAD else tail).append(line)
             try:
-                sys.stdout.buffer.write(line)
-                sys.stdout.buffer.flush()
-            except (OSError, ValueError):
-                pass        # whoever read our output has gone; Rhino keeps running
+                while line:
+                    line = line[os.write(1, line):]
+            except OSError:
+                pass        # nobody reads our output; keep emptying Rhino's
     reader = threading.Thread(target=pump, daemon=True)
     reader.start()
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, lambda n, _f: child.poll() is None and child.send_signal(n))
     status = child.wait()
-    reader.join(3)          # wineserver and helpers may hold the pipe open: don't wait for them
+    ended = time.time()
+    reader.join(0.3)        # the last lines; wineserver and helpers may keep the pipe open
     code = status if status >= 0 else 128 - status
     try:
         state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "rhino-linux"
         state.mkdir(parents=True, exist_ok=True)
         log = state / ("rhino-%s.log" % a.version)
-        log.write_bytes(b"".join(head + ([b"...\n"] if len(tail) == TAIL else []) + list(tail)))
+        with open(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+            f.write(b"".join(head + ([b"...\n"] if len(tail) == TAIL else []) + list(tail)))
         cr = load("crash_report", "rhino-crash-report.py")
-        res = cr.analyse(a.prefix, log, since, status)
+        res = cr.analyse(a.prefix, log, since, status, ended, state)
         if not res["crashed"]:
             return code
         info = facts(a, command[0])
         info["Exit status"] = str(status)
         res.update(title=cr.redact(cr.title_of(res, info)), report=cr.report(res, info, cr.read(log)),
                    issue_url=cr.issue_url(res, info), version=a.version, launcher=a.launcher,
-                   fallback=fallback(res["part"], a, a.prefix))
-        out = state / "crash.json"
-        out.write_text(json.dumps({k: v for k, v in res.items() if k not in ("crash", "fault")}))
+                   fallback=fallback(res["part"], a, a.prefix, res["evidence"]))
+        fd, out = tempfile.mkstemp(prefix="crash-", suffix=".json", dir=state)     # the window removes it
+        with open(fd, "w") as f:
+            f.write(json.dumps({k: v for k, v in res.items() if k not in ("crash", "fault")}))
         print("rhino-linux: Rhino crashed (%s)" % cr.NAMES[res["part"]], file=sys.stderr)
-        subprocess.Popen([sys.executable, str(HERE / "rhino-crash-window.py"), str(out)], start_new_session=True,
+        subprocess.Popen([sys.executable, str(HERE / "rhino-crash-window.py"), out], start_new_session=True,
+                         env=start_env(packed) if packed else None,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except Exception as e:      # the report must never be what fails for the user
         print("rhino-linux: no crash report: %s" % e, file=sys.stderr)

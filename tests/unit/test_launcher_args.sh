@@ -3,6 +3,7 @@
 # stand-in wine that records Rhino's argv, in a throwaway prefix. Needs no Wine.
 #   bash tests/unit/test_launcher_args.sh
 set -euo pipefail
+export RHINO_CRASH_WINDOW=0
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 P="$T/p"

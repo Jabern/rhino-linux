@@ -37,10 +37,10 @@ class CrashReport(unittest.TestCase):
 
     def tearDown(self): self.t.cleanup()
 
-    def run_with(self, crash=None, log=None):
+    def run_with(self, crash=None, log=None, status=0, claims=None):
         if crash: (self.desk / "RhinoDotNetCrash.txt").write_text(crash)
         if log: self.log.write_text(log)
-        return cr.analyse(self.p, self.log, self.since)
+        return cr.analyse(self.p, self.log, self.since, status, claims=claims)
 
     def test_parts(self):
         r = self.run_with(WEBVIEW); self.assertEqual((r["part"], r["sure"]), ("webview", True))
@@ -48,10 +48,10 @@ class CrashReport(unittest.TestCase):
         r = self.run_with(PLUGIN); self.assertEqual((r["part"], r["plugin"]), ("plugin", "AcmeTools"))
 
     def test_wine_fault_is_a_guess(self):
-        r = self.run_with(log=FAULT_GL); self.assertEqual((r["part"], r["sure"]), ("graphics", False))
+        r = self.run_with(log=FAULT_GL, status=5); self.assertEqual((r["part"], r["sure"]), ("graphics", False))
 
     def test_module_list_is_not_evidence(self):
-        r = self.run_with(log="wine: Unhandled page fault\n=>0 0x1 in rhinocore (+0x1)\nModules:\nPE d3d11\nPE webview2loader\n")
+        r = self.run_with(log="wine: Unhandled page fault\n=>0 0x1 in rhinocore (+0x1)\nModules:\nPE d3d11\nPE webview2loader\n", status=5)
         self.assertEqual((r["crashed"], r["part"]), (True, "unknown"))
 
     def test_normal_exit_and_old_crash_file(self):
@@ -59,11 +59,51 @@ class CrashReport(unittest.TestCase):
         f = self.desk / "RhinoDotNetCrash.txt"; f.write_text(WEBVIEW); os.utime(f, (1, 1))
         self.assertFalse(self.run_with()["crashed"])
 
+    def test_not_a_crash(self):
+        self.assertFalse(self.run_with(log=FAULT_GL)["crashed"])        # a helper crashed, Rhino exited normally
+        for line in ("Gtk-CRITICAL **: gtk_x: assertion 'GTK_IS_WIDGET (widget)' failed",
+                     "RhinoCode: Unhandled exception in user script"):
+            self.assertFalse(self.run_with(log=line + "\n", status=1)["crashed"], line)
+        self.run_with(WEBVIEW)
+        f = self.desk / "RhinoDotNetCrash.txt"; old = time.time() - 3600; os.utime(f, (old, old)); self.since = old - 60
+        self.assertFalse(self.run_with()["crashed"])                    # Rhino went on for an hour after it
+
+    def test_one_crash_counts_once(self):
+        self.assertTrue(self.run_with(WEBVIEW, claims=self.p)["crashed"])
+        self.assertFalse(self.run_with(claims=self.p)["crashed"])
+
+    def test_plugin_before_what_called_it(self):
+        r = self.run_with("[ERROR] X: System.Exception: no\n   at Acme.Panel.Show()\n   at System.Windows.Interop.HwndTarget.Foo()\n")
+        self.assertEqual((r["part"], r["plugin"], r["sure"]), ("plugin", "Acme", True))
+        r = self.run_with("[ERROR] X: System.Exception: no\n   at Microsoft.Web.WebView2.Core.Y()\n   at Acme.Panel.Show()\n")
+        self.assertEqual((r["part"], r["plugin"], r["sure"]), ("webview", "Acme", False))
+        for own in ("RhinoCodePlatform.X.Y", "ZooClient.A", "IronPython.B", "Newtonsoft.Json.C", "GhPython.D", "Xceed.E"):
+            self.assertEqual(self.run_with("[ERROR] X: System.Exception: no\n   at %s()\n" % own)["part"], "unknown", own)
+
     def test_nothing_private(self):
-        text = cr.redact(r"C:\users\jane\Documents\Secret Client\villa plan.3dm /home/jane/Desktop/x/y.log "
-                         "jane.doe@example.com JANE on janes-box", user="jane", host="janes-box")
-        for private in ("jane", "Secret", "villa", "example.com"):
-            self.assertNotIn(private, text.lower() if private == "jane" else text)
+        private = ("jane", "doe", "secret", "client", "villa", "acme", "smith", "brien", "entwurf", "müller", "план", "budget",
+                   "tower", "fileserver", "example.com", "janes-box", "abc123")
+        for line in (r"C:\users\jane\Documents\Secret Client\villa plan.3dm", "/home/jane/Desktop/x/villa.log",
+                     "/home/jane/Projects/Secret Client/notes.txt", r"open C:\users\jane\Documents\Secret Client",
+                     r'L"C:\\users\\jane\\Documents\\Secret Client\\villa.3dm"', r"Z:\mnt\data\Clients\ACME Corp\tower.3dm",
+                     r"\\fileserver01\projects\Smith Residence\plan.3dm", r'L"\\\\fileserver01\\projects\\Smith"',
+                     r"D:\Work\Smith Residence\textures\wood.png", "/run/media/jane/USB STICK/Müller GmbH/Entwurf 3.3dm",
+                     "path=/home/jane/Dokumente/Geheim/план.txt", r"'D:\Jobs\O'Brien tower.3dm'", r"C:\Users\Jane Doe\source\x",
+                     "Licensed to Jane Doe", "https://accounts.rhino3d.com/oauth2/token?code=abc123SECRET", "~/Secret Client/x",
+                     "file:///home/jane/Secret%20Client/villa.html", "jane.doe@example.com JANE on janes-box",
+                     "Could not open villa Smith.3dm", "villa Smith.3dm - Rhino 9", r"D:/Work/Smith Residence/a",
+                     r'C:\Program Files\Rhino 9\System\Rhino.exe "D:\Secret\villa.3dm"',
+                     r'C:\Program Files\Rhino 9\System\Rhino.exe "villa Smith.3dm"', r"\\?\D:\Secret\villa"):
+            out = cr.redact(line, user="jane", host="janes-box", full_name="Jane Doe")
+            for word in private:
+                self.assertNotIn(word, out.lower(), "%s -> %s" % (line, out))
+
+    def test_useful_text_stays(self):
+        for line in (r"at Eto.X.Y() in D:\BuildAgent\work\dujour\WebView2Handler.cs:line 592", "=>0 0x006 in nvoglv64 (+0x1234567)",
+                     r"C:\Program Files\Rhino 9\System\RhinoCore.dll", "/usr/lib/libGLX_nvidia.so.0", "n/a and read/write",
+                     "Exception from HRESULT: 0x88980406", "- Desktop: GNOME, wayland"):
+            self.assertEqual(cr.redact(line, user="jane", host="janes-box", full_name="Jane Doe"), line)
+        self.assertEqual(cr.redact("https://accounts.rhino3d.com/x?y", user="jane", host="b", full_name=""), "https://accounts.rhino3d.com")
 
     def test_issue_address(self):
         r = self.run_with(WEBVIEW + "   at Some.Frame()\n" * 2000)

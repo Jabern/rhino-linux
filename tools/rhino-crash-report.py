@@ -7,9 +7,10 @@
 Prints JSON: crashed, part (webview, wpf, graphics, plugin, unknown), sure, plugin,
 evidence, title, report, issue_url. With --out, also writes the report there. The part is
 a guess from Rhino's crash file and Wine's log; "sure" is false when only the log hints at
-it. The report has no user name, email address, computer name or file names of the user's.
+it. User names, email addresses, the computer name and paths outside Rhino, Wine and
+Windows are taken out of the report.
 """
-import argparse, getpass, json, re, socket, struct, sys, urllib.parse
+import argparse, getpass, json, os, pwd, re, socket, struct, sys, time, urllib.parse
 from pathlib import Path
 
 ISSUES = "https://github.com/Jabern/rhino-linux/issues/new"
@@ -19,14 +20,18 @@ LOG_LINES = 60
 # (part, pattern), first match wins; for Rhino's crash file, then for Wine's crash output
 RULES = [
     ("webview", re.compile(r"CoreWebView2|WebView2|webview2loader|wv2host|msedgewebview2", re.I)),
-    ("wpf", re.compile(r"Windows\.Media\.Composition|HwndTarget|0x8898[0-9a-f]{4}|wpfgfx|milcore|UCEERR", re.I)),
+    ("wpf", re.compile(r"Windows\.Media\.Composition|HwndTarget(?!\.HandleMessage)|0x8898[0-9a-f]{4}|wpfgfx|milcore|UCEERR", re.I)),
     ("graphics", re.compile(r"\bd3d(9|11)\b|\bdxgi\b|dxvk|nvoglv|libGLX|libnvidia-gl|radeonsi|opengl32|"
                             r"winevulkan|VK_ERROR|\bzink\b", re.I)),
 ]
-NOT_PLUGINS = re.compile(r"^(System|MS|Microsoft|Rhino|RhinoWindows|RhinoInside|RhinoMac|Eto|McNeel|Ed|Interop|"
-                         r"Internal|Windows|Accessibility|Grasshopper|GH_IO|RMA|DynamicClass)\b")
-FAULT = re.compile(r"Unhandled exception|unhandled page fault|virtual_setup_exception|stack overflow|"
-                   r"Unhandled Exception|terminate called|Assertion .* failed", re.I)
+NOT_PLUGINS = re.compile(r"^(System|MS|Microsoft|Rhino\w*|Eto|McNeel|Ed|Interop|Internal|Windows|Accessibility|"
+                         r"Grasshopper\w*|GH_IO|RMA|DynamicClass|ZooClient|CloudZoo\w*|IronPython|Python|GhPython|Mono|"
+                         r"Newtonsoft|Xceed)\b")
+# Wine's and .NET's own crash lines, not a script or library that prints similar words
+FAULT = re.compile(r"^(?:wine: Unhandled |Unhandled exception: |Unhandled exception\. |terminate called |"
+                   r"(?:[0-9a-f]+:)*err:(?:seh|virtual):.*(?:virtual_setup_exception|stack overflow|nested exception))", re.M)
+TOP_FRAMES = 6          # what failed is at the top of the stack; below is who called it
+CRASH_TO_EXIT = 300     # s; a crash file older than this at exit isn't why Rhino ended
 
 
 def read(path, limit=2_000_000):
@@ -39,20 +44,38 @@ def read(path, limit=2_000_000):
     return data.decode("utf-8", "replace").lstrip("\ufeff")
 
 
-def crash_file(prefix, since):
-    """Rhino's own .NET crash file, if it was written after this start."""
-    found = [f for f in Path(prefix).glob("drive_c/users/*/Desktop/RhinoDotNetCrash.txt") if f.stat().st_mtime >= since]
-    return read(max(found, key=lambda f: f.stat().st_mtime)) if found else ""
-
-
-def dump_file(prefix, since):
-    """What Rhino's minidump says about a crash outside .NET, if one was written after this
-    start: "exception 0x... in MODULE"; "" for none, or for a .NET exception."""
-    found = [f for f in Path(prefix).glob("drive_c/users/*/Desktop/RhinoCrashDump.dmp") if f.stat().st_mtime >= since]
+def newest(prefix, name, since, ended, claims):
+    """The newest NAME on the prefix's desktop written during this run and shortly before
+    its end. Prefixes share the desktop, so with several Rhinos open each file counts for
+    the first one that ends: claims is a folder that remembers them."""
+    found = []
+    for f in Path(prefix).glob("drive_c/users/*/Desktop/" + name):
+        try:
+            found.append((f.stat().st_mtime_ns, f))
+        except OSError:
+            pass
+    found = [x for x in found if since <= x[0] / 1e9 and x[0] / 1e9 >= ended - CRASH_TO_EXIT]
     if not found:
+        return None
+    mtime, f = max(found)
+    if claims:
+        for old in Path(claims).glob("claimed-*"):
+            if old.stat().st_mtime < time.time() - 86400:
+                old.unlink(missing_ok=True)
+        try:
+            os.close(os.open(Path(claims) / ("claimed-%s-%d" % (name, mtime)), os.O_CREAT | os.O_EXCL, 0o600))
+        except FileExistsError:
+            return None
+    return f
+
+
+def dump_text(path):
+    """What Rhino's minidump says about a crash outside .NET: "exception 0x... in MODULE";
+    "" for none, or for a .NET exception."""
+    if not path:
         return ""
-    data = max(found, key=lambda f: f.stat().st_mtime).read_bytes()
     try:
+        data = path.read_bytes()
         magic, _, count, rva = struct.unpack_from("<4sIII", data, 0)
         if magic != b"MDMP":
             return ""
@@ -68,7 +91,7 @@ def dump_file(prefix, since):
                 module = data[name + 4:name + 4 + length].decode("utf-16-le", "replace").replace("\\", "/").split("/")[-1]
                 return "exception 0x%08x in %s (+0x%x)" % (code, module, address - base)
         return "exception 0x%08x at 0x%x" % (code, address)
-    except (struct.error, KeyError):
+    except (OSError, struct.error, KeyError):
         return "a crash dump that could not be read"
 
 
@@ -77,56 +100,107 @@ def fault_output(log):
     lines = log.splitlines()
     for i, line in enumerate(lines):
         if FAULT.search(line):
-            return "\n".join(lines[max(0, i - 3):i + 80])
+            return "\n".join(l for l in lines[i:i + 80] if ":fixme:" not in l and not l.startswith("fixme:"))
     return ""
 
 
-def plugin_of(crash, fault):
-    """The plug-in whose code failed: the first stack frame that isn't .NET's or Rhino's,
-    else the first .rhp or .gha in Wine's backtrace."""
-    for frame in re.findall(r"^\s*at ([\w.`+<>]+)\(", crash, re.M):
-        if not NOT_PLUGINS.match(frame):
-            return frame.split(".")[0]
-    m = re.search(r"\b([\w .-]+?\.(?:rhp|gha))\b", fault.split("Modules:")[0], re.I)
-    return m.group(1).strip() if m else ""
+def split_stack(crash):
+    """(the text above the first stack frame, the frames)"""
+    lines = crash.splitlines()
+    first = next((i for i, l in enumerate(lines) if re.match(r"\s*at \S", l)), len(lines))
+    return "\n".join(lines[:first]), [l.strip() for l in lines[first:] if re.match(r"\s*at \S", l)]
 
 
-def analyse(prefix, log_path, since, exit_status=0):
-    crash = crash_file(prefix, since)
-    log = read(log_path)
-    dump = dump_file(prefix, since)
-    fault = "\n".join(x for x in (dump and "Rhino's crash dump: " + dump, fault_output(log)) if x)
+def plugin_frame(frames):
+    """(index, name) of the first frame that isn't .NET's or Rhino's; (None, "")"""
+    for i, frame in enumerate(frames):
+        m = re.match(r"at ([\w.`+<>]+)", frame)
+        if m and not NOT_PLUGINS.match(m.group(1)):
+            return i, m.group(1).split(".")[0]
+    return None, ""
+
+
+def rule_hit(text):
+    hits = [(m.start(), part) for part, rx in RULES for m in [rx.search(text)] if m]
+    if not hits:
+        return None
+    start, part = min(hits)
+    return part, text[text.rfind("\n", 0, start) + 1:].split("\n", 1)[0].strip()[:200]
+
+
+def analyse(prefix, log_path, since, exit_status=0, ended=None, claims=None):
+    ended = time.time() if ended is None else ended
+    text = newest(prefix, "RhinoDotNetCrash.txt", since, ended, claims)
+    crash = read(text).strip() if text else ""
+    dump = dump_text(newest(prefix, "RhinoCrashDump.dmp", since, ended, claims))
+    # helpers crash too, and Rhino goes on: Wine's output only counts if Rhino failed
+    wine = fault_output(read(log_path)) if exit_status else ""
+    fault = "\n".join(x for x in (dump and "Rhino's crash dump: " + dump, wine) if x)
     res = {"crashed": bool(crash or fault), "part": "unknown", "sure": False, "plugin": "", "evidence": "",
-           "exit_status": exit_status, "crash": crash.strip(), "fault": fault}
+           "exit_status": exit_status, "crash": crash, "fault": fault}
     if not res["crashed"]:
         return res
-    for text, sure in ((crash, True), (dump, True), (fault.split("Modules:")[0], False)):
-        hits = [(m.start(), part, m) for part, rx in RULES for m in [rx.search(text)] if m]
-        if hits:
-            _, part, m = min(hits, key=lambda h: h[0])
-            line = text[text.rfind("\n", 0, m.start()) + 1:].split("\n", 1)[0]
-            res.update(part=part, sure=sure, evidence=line.strip()[:200])
-            break
-    plugin = plugin_of(crash, fault)
-    if plugin and res["part"] == "unknown":
-        res.update(part="plugin", plugin=plugin, sure=bool(crash), evidence=plugin)
-    elif plugin:
-        res["plugin"] = plugin
+    head, frames = split_stack(crash)
+    at, plugin = plugin_frame(frames)
+    top = frames[:TOP_FRAMES if at is None else min(at, TOP_FRAMES)]    # what the plug-in called, if there is one
+    backtrace = wine.split("Modules:")[0]
+    if not plugin:
+        m = re.search(r"\b([\w-]+\.(?:rhp|gha))\b", backtrace, re.I)
+        plugin = m.group(1) if m and not crash else ""
+    res["plugin"] = plugin
+    for where, sure in (("\n".join([head] + top), not plugin), (dump, not plugin)):
+        hit = rule_hit(where)
+        if hit:
+            res.update(part=hit[0], evidence=hit[1], sure=sure)
+            return res
+    if plugin:
+        res.update(part="plugin", evidence=plugin, sure=at == 0)
+        return res
+    hit = rule_hit("\n".join(frames)) or rule_hit(backtrace)
+    if hit:
+        res.update(part=hit[0], evidence=hit[1])
     return res
 
 
-def redact(text, user=None, host=None):
-    """Takes out what identifies the user: names in paths, email addresses, file names."""
+# Paths that are the same on everyone's computer; every other path is taken out, with the
+# rest of its line, since names with spaces have no clear end.
+SAFE_WIN = r"[a-z]:[\\/]+(?:Program Files(?: \(x86\))?|windows|BuildAgent|ProgramData[\\/]+McNeel)[\\/]"
+SAFE_UNIX = r"/(?:usr|app|lib|lib64|proc|dev|etc|sys)/"
+PATHS = re.compile(r"(?:file:/+.*"
+                   r"|(?<![a-z])(?!" + SAFE_WIN + r")[a-z]:[\\/].*"
+                   r"|(?<![^\s\"'(=,;\[])\\\\+[^\s\\].*"
+                   r"|(?<![\w/.\\<>~-])(?!" + SAFE_UNIX + r")~?/[^\s/>].*)", re.I)
+FILES = re.compile(r"[^\\/\"<>|:*?\r\n]+(\.(?:3dm|3dmbak|rws|gh|ghx|dwg|dxf|stp|step|igs|iges|stl|obj|fbx|skp|3ds|ply|"
+                   r"pdf|rvt|ifc|dgn|ai|eps|svg|png|jpe?g|tiff?|bmp|hdr|exr|csv|txt|docx?|xlsx?|py|cs|vb|rhp|gha|zip))\b", re.I)
+KEEP_FILES = re.compile(r"^(?:RhinoDotNetCrash|RhinoCrashDump)\.", re.I)
+
+
+def redact(text, user=None, host=None, full_name=None):
+    """Takes out what identifies the user: names, email addresses, paths and file names."""
     user = getpass.getuser() if user is None else user
     host = socket.gethostname() if host is None else host
-    text = re.sub(r"[\w.+-]+@[\w-]+\.[\w.-]+", "<email>", text)
-    ext = r"\.(?:3dm|3dmbak|gh|ghx|dwg|dxf|stp|step|igs|iges|stl|obj|fbx|skp|pdf|rvt)\b"
-    text = re.sub(r"[^\\/\"'<>|:*?\r\n]+?(" + ext + ")", r"<file>\1", text, flags=re.I)
-    text = re.sub(r"((?:/home/|[\\/]users[\\/]))[^\\/\s\"':]+", r"\1<user>", text, flags=re.I)
-    text = re.sub(r"(<user>[\\/](?:Desktop|Documents|Downloads|Pictures|OneDrive)[\\/])[^\r\n\"']*[\\/]", r"\1<folder>/",
-                  text, flags=re.I)
-    for name, sub in ((user, "<user>"), (host, "<computer>")):
-        if name and len(name) > 2 and name.lower() not in ("root", "user", "wine", "rhino", "linux", "localhost"):
+    if full_name is None:
+        try:
+            full_name = pwd.getpwuid(os.getuid()).pw_gecos.split(",")[0]
+        except KeyError:
+            full_name = ""
+    text = re.sub(r"[\w.+%-]+@[\w-]+\.[\w.-]+", "<email>", text)
+    text = re.sub(r"\b(https?|wss?)://([^\s/?#\"'<>@]+)[^\s\"'<>]*", lambda m: m.group(1) + ":\x01" + m.group(2), text, flags=re.I)
+    text = re.sub(r"(licen[sc]ed to|registered to|logged in as|signed in as)\b.*", r"\1 <user>", text, flags=re.I)
+    text = PATHS.sub("<path>", text)
+    out = []
+    for line in text.split("\n"):
+        # a source file in a stack frame of a safe path is no user's file
+        if not re.search(SAFE_WIN + "|" + SAFE_UNIX, line, re.I):
+            line = FILES.sub(lambda m: m.group(0) if KEEP_FILES.match(m.group(0).strip()) else "<file>" + m.group(1), line)
+        else:
+            line = re.sub(r"([\"'])[^\"'\\/]*(\.(?:3dm|gh|ghx))\b", r"\1<file>\2", line, flags=re.I)
+        out.append(line)
+    text = "\n".join(out).replace("\x01", "//")
+    names = [(full_name, "<user>"), (user, "<user>"), (host, "<computer>"), (host.split(".")[0], "<computer>")]
+    names += [(word, "<user>") for word in re.findall(r"\w{3,}", full_name)]
+    for name, sub in names:
+        if name and len(name) > 1 and name.lower() not in ("root", "user", "wine", "rhino", "linux", "localhost"):
             text = re.sub(r"(?<![\w-])%s(?![\w-])" % re.escape(name), sub, text, flags=re.I)
     return text
 

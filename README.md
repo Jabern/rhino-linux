@@ -186,6 +186,16 @@ too. The Flatpak keeps Rhino and its Windows environments in
 
 ## Troubleshooting
 
+### If Rhino crashes
+
+A window opens that says which part crashed (web panels, WPF panels, 3D graphics or a
+plug-in; it says so when that is a guess) and offers to restart Rhino, once with
+another setting for that part where there is one. **Report on GitHub** opens an issue with
+the versions, your graphics card and the crash text filled in, which you can read before
+you submit it; **Save the report** writes the same to a file. Nothing is sent by itself.
+Names, email addresses and paths to your files are taken out. `RHINO_CRASH_WINDOW=0`
+turns the window off.
+
 - **Something broke after an update or a crash**: **Repair** in the app sets
   up Rhino's Windows environment again, without losing your files, settings or
   sign-in.

@@ -17,6 +17,11 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 # Explicit environment variables take precedence over saved config
 ENV_PREFIX="${RHINO_PREFIX:-${WINEPREFIX:-}}"
 
+# What this was started with, for the crash window's restart (rhino-watch.py)
+start_env=""
+if [ "${RHINO_CRASH_WINDOW:-1}" != 0 ]; then start_env="$(env -0 | base64 -w0 2>/dev/null)" || start_env=""; fi
+[ "${#start_env}" -lt 100000 ] || start_env=""
+
 # Locate companion asset directory
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/rhino-linux"
 # The launcher's own copies come first: the data folder keeps copies deploy-rhino.sh
@@ -84,6 +89,7 @@ while [ $# -gt 0 ]; do
             echo "  RHINO_VERSION    Same as --version"
             echo "  RHINO_PREFIX     Use this Wine prefix instead"
             echo "  WINE             Path to Wine binary"
+            echo "  RHINO_CRASH_WINDOW=0  No window with restart and report after a crash"
             echo "  RHINO_SCALE      Interface size in percent (100-300), as Windows' display scaling"
             echo "  RHINO_COLORS     dark or light: Windows' colors (menus, message boxes, file dialogs)"
             echo "  RHINO_HIP        0: no Cycles on AMD GPUs (on by default for a GPU Cycles supports)"
@@ -845,7 +851,8 @@ cd "$RHINO_DIR"
 # RHINO_CRASH_WINDOW=0 starts Rhino without it.
 watch=()
 watch_py="$(find_asset rhino-watch.py)"
-if [ "${RHINO_CRASH_WINDOW:-1}" != 0 ] && [ -n "$watch_py" ] && command -v python3 >/dev/null 2>&1; then
+if [ "${RHINO_CRASH_WINDOW:-1}" != 0 ] && [ -n "$watch_py" ] && [ -n "$start_env" ] && command -v python3 >/dev/null 2>&1; then
+    export RHINO_START_ENV="$start_env"
     export RHINO_WEBVIEW RHINO_GL RHINO_WPF    # for the report, and what to try next
     watch=(python3 "$watch_py" --prefix "$WINEPREFIX" --version "$RHINO_MAJOR" --rhino-dir "$RHINO_DIR"
            --launcher "$(readlink -f "${BASH_SOURCE[0]}")" --)
@@ -855,6 +862,7 @@ fi
 # quotes an argument with spaces in a way Rhino doesn't parse, so a batch file passes it.
 if [ -n "${RHINO_RUNSCRIPT:-}" ]; then
     rhino_write_start_bat "$RHINO_RUNSCRIPT" "${args[@]}"
-    exec ${watch[@]+"${watch[@]}"} "$WINE_BIN" cmd /c 'C:\users\Public\rhino-linux-start.bat'
+    unset RHINO_START_ENV     # cmd can end before Rhino does, so this start isn't watched
+    exec "$WINE_BIN" cmd /c 'C:\users\Public\rhino-linux-start.bat'
 fi
 exec ${watch[@]+"${watch[@]}"} "$WINE_BIN" "C:\\Program Files\\$RHINO_NAME\\System\\Rhino.exe" "${args[@]}"
