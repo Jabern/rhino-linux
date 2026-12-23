@@ -572,11 +572,18 @@ def _():
         # it its area back (patch 34; a window manager slow to show a floated window does the same)
         user32.ShowWindow(h, 6)  # SW_MINIMIZE
         pump_until(lambda: False, 2)
+        assert user32.IsIconic(h), "the floated window was not minimized"
         user32.ShowWindow(h, 9)  # SW_RESTORE
         pump_until(lambda: False, 2)
         k, c, t, px = src.check_input("restored", need, probe=wv)
         masks.append(t)
-        page_shows(src, "restored", px, t)
+        restored = None
+        try:
+            page_shows(src, "restored", px, t)
+        except AssertionError as e:  # reported at the end; a resize brings the page back for the steps below
+            restored = str(e)
+            user32.SetWindowPos(h, None, 0, 0, src.form.Width + 1, src.form.Height, 0x0002 | 0x0004)  # NOMOVE | NOZORDER
+            pump_until(lambda: False, 2)
         # floated in a frame window of its own
         frame = InputForm("WV2 float frame")
         fhost = ctypes.c_void_p(int(frame.form.NativeHandle.ToInt64()))
@@ -617,6 +624,7 @@ def _():
             # with 38 v2 and v3 Edge's page stayed black here, until the dock was resized (README.md)
             assert False, ("the page is gone from the re-docked WebView: %s; 5 s later %s; redrawn %s; "
                            "form moved 1 px %s; dock 1 px wider %s" % (t, later, redrawn, moved, resized))
+        assert not restored, restored
     finally:
         if docked[0]:  # a failed docked step: make it a top-level form again before closing
             user32.SetWindowLongW(h, GWL_STYLE, signed(style))
