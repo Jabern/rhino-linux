@@ -568,6 +568,15 @@ def _():
         masks.append(t)
         page_shows(src, "floated", px, t)
         assert wv.ExecuteScript("return document.title") == "dock", "the WebView lost its page"
+        # minimized and restored: Wine cut the page away while it was minimized and must give
+        # it its area back (patch 34; a window manager slow to show a floated window does the same)
+        user32.ShowWindow(h, 6)  # SW_MINIMIZE
+        pump_until(lambda: False, 2)
+        user32.ShowWindow(h, 9)  # SW_RESTORE
+        pump_until(lambda: False, 2)
+        k, c, t, px = src.check_input("restored", need, probe=wv)
+        masks.append(t)
+        page_shows(src, "restored", px, t)
         # floated in a frame window of its own
         frame = InputForm("WV2 float frame")
         fhost = ctypes.c_void_p(int(frame.form.NativeHandle.ToInt64()))

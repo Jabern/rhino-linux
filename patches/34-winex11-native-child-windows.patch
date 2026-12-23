@@ -122,8 +122,8 @@ diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
                      new_rects->client.bottom - new_rects->client.top != old_rects.client.bottom - old_rects.client.top ||
                      (parent && parent != NtUserGetDesktopWindow() &&
                       (new_rects->client.left != old_rects.client.left || new_rects->client.top != old_rects.client.top));
-+    /* X child windows below are shown and hidden with this window */
-+    if (swp_flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW)) sync_children = TRUE;
++    /* X child windows below are shown, hidden and, once minimized, clipped away with this window */
++    if (swp_flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW | SWP_STATECHANGED)) sync_children = TRUE;
      if (!(new_style & WS_MINIMIZE) || is_virtual_desktop()) data->rects = *new_rects;
      data->is_fullscreen = fullscreen;
      data->is_resizable = !!(swp_flags & WINE_SWP_RESIZABLE);
