@@ -1,6 +1,6 @@
 # Wine Patches for Rhinoceros on Linux
 
-This directory contains 39 topic patches for Wine 12.0-rc1 that make **McNeel Rhinoceros** run on Linux under X11 / Xwayland: viewports, WebView2 panels, Cloud Zoo sign-in, menus and window management. Patches that fix the same feature are kept as one patch. [docs/patches.md](../docs/patches.md) explains each patch and records which patches upstream Wine has replaced.
+This directory contains 40 topic patches for Wine 12.0-rc1 that make **McNeel Rhinoceros** run on Linux under X11 / Xwayland: viewports, WebView2 panels, Cloud Zoo sign-in, menus and window management. Patches that fix the same feature are kept as one patch. [docs/patches.md](../docs/patches.md) explains each patch and records which patches upstream Wine has replaced.
 
 ---
 
@@ -47,6 +47,7 @@ This directory contains 39 topic patches for Wine 12.0-rc1 that make **McNeel Rh
 | **38** | `38-winex11-child-x-windows-follow-setparent.patch` | `winex11.drv` | A child window with an X window of its own (patch 07; a WebView from patch 34) keeps it when it or a window above it gets another parent: it moves to the new nearest X parent, and waits in Wine's hidden parent while the old one is destroyed. A WebView in a panel no longer goes blank when the panel is docked or floated. v2: the window it moves into keeps its keys and clicks (Wine no longer watches it as a host window). v3: a panel docked back from a floating window that is destroyed at once keeps its page (the X windows still in a destroyed X window wait in the hidden parent), and a new window surface drops the old one's shape. v4: Edge's page docked back that way shows at once (it stayed black until the window was resized). From WebView2-Linux (its wine-patches/0001, v0.1.7). |
 | **39** | `39-rgb9rast-wpf-software-3d.patch` | `rgb9rast` (new) | Adds `rgb9rast.dll`, the Direct3D 9 software rasterizer plug-in WPF loads to draw 3D in software mode. Without it, WPF's render thread fails and 3D views (e.g. Octopus) stay white with "Panels and dialogs: Software" ([issue #16](https://github.com/Jabern/rhino-linux/issues/16)). Wine's d3d9 and DXVK accept the registration and draw the software device on their own renderer. |
 | **40** | `40-opengl32-color-index-bitmap-formats.patch` | `opengl32` | `ChoosePixelFormat` offers an RGBA format when a program asks for a color index one to draw on a bitmap, which Windows has and Linux drivers don't. VisualARQ draws the model's depth that way to find hidden lines: vector prints and PDFs of its Hidden display mode were blank ([issue #17](https://github.com/Jabern/rhino-linux/issues/17)). |
+| **41** | `41-winex11-other-processes-frames-after-restore.patch` | `winex11.drv`, `win32u` | Pages of Microsoft's Edge WebView2 don't stay black after a program minimizes and restores their window: the browser's windows show their last frames again once the X window is mapped, and a frame that came while minimized isn't lost. |
 
 ---
 

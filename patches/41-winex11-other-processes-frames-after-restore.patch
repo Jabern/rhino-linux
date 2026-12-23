@@ -1,0 +1,120 @@
+From: Jabern <Jabern@users.noreply.github.com>
+Subject: [PATCH] winex11: Show the frames of other processes' windows again after a restore
+
+A page of Edge (WebView2 runtime) stayed black after its window was minimized and
+restored by the application, in most restores: Edge's windows, in processes of
+their own, copy their frames into the X window of the toplevel. ShowWindow has
+them copy their last ones when the window is restored, but the window manager maps
+the X window only later (some 60 ms with mutter), and the X server then clears it.
+The Expose event goes to the toplevel's process, which showed its own surfaces
+again, but not those of other processes; a static page draws no new frame by itself.
+Have them show their last frames again after an Expose event too.
+
+A frame that arrived while the toplevel was minimized was also forgotten when it was
+the surface's first one, or its first after a resize: the surface then never counted
+as having a frame, and the page stayed black (or grey) until it drew again. And one
+that replaced an older frame was not shown after the restore, the older one was. The
+copy kept of the last frame is only needed when the toplevel is in the same process:
+the offscreen window is then inside it, and loses its contents when it is unmapped.
+---
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+index 490f6bdd..6bbac152 100644
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -845,8 +845,6 @@ HWND get_parent( HWND hwnd )
+     return retval;
+ }
+ 
+-static void update_other_process_descendants( HWND hwnd );
+-
+ /*****************************************************************
+  *           NtUserSetParent (win32u.@)
+  */
+@@ -5191,10 +5189,11 @@ UINT WINAPI NtUserArrangeIconicWindows( HWND parent )
+  *
+  * Windows in other processes below hwnd, like those of a browser engine hosted
+  * in an application window, don't learn that hwnd was shown, moved, resized or
+- * reparented, though where and whether their surfaces show depends on it. Have
+- * their threads update them, as when their own state changes.
++ * reparented, or that its X window lost what they drew in it, though where and
++ * whether their surfaces show depends on it. Have their threads update them, as
++ * when their own state changes.
+  */
+-static void update_other_process_descendants( HWND hwnd )
++void update_other_process_descendants( HWND hwnd )
+ {
+     ULONG count = 128;
+     NTSTATUS status;
+diff --git a/dlls/winex11.drv/event.c b/dlls/winex11.drv/event.c
+index 68a0befa..65ebefee 100644
+--- a/dlls/winex11.drv/event.c
++++ b/dlls/winex11.drv/event.c
+@@ -887,6 +887,10 @@ static BOOL X11DRV_Expose( HWND hwnd, XEvent *xev )
+      * restored. Put the last frame of each offscreen GL/Vulkan surface back right
+      * away, as Windows' compositor would, instead of waiting for new frames. */
+     if (event->window != root_window) present_client_surfaces( hwnd );
++    /* Windows of other processes below, like a browser hosted in this one, showed theirs when
++     * the window was restored, but the window manager maps its X window only later: what they
++     * copied into it before that is lost, and they get no Expose event. Have them do it again. */
++    if (event->window != root_window && !event->count) update_other_process_descendants( hwnd );
+     return TRUE;
+ }
+ 
+diff --git a/dlls/winex11.drv/init.c b/dlls/winex11.drv/init.c
+index e6534f5d..9ce4bc09 100644
+--- a/dlls/winex11.drv/init.c
++++ b/dlls/winex11.drv/init.c
+@@ -639,7 +639,7 @@ static void X11DRV_client_surface_present( struct client_surface *client, HDC hd
+     HWND hwnd = client->hwnd, toplevel = client->toplevel;
+     RECT rect_dst = client->monitor_rect, rect_src, rect, rect_src_offset;
+     struct x11drv_win_data *data;
+-    BOOL landed, from_last_frame;
++    BOOL landed, from_last_frame, other_process = TRUE;
+     Drawable window, src;
+     HRGN region;
+ 
+@@ -650,6 +650,7 @@ static void X11DRV_client_surface_present( struct client_surface *client, HDC hd
+      * application presents a new frame, show the copy of the last one. */
+     if ((data = get_win_data( toplevel )))
+     {
++        other_process = FALSE;
+         if (data->unmap_count != surface->unmap_count)
+         {
+             surface->unmap_count = data->unmap_count;
+@@ -663,7 +664,14 @@ static void X11DRV_client_surface_present( struct client_surface *client, HDC hd
+     }
+     landed = presenting_damage && damaged_drawable == surface->window &&
+              InterlockedCompareExchange( &surface->client.presented, 0, 0 );
+-    if (landed) surface->show_last_frame = FALSE;
++    if (landed)
++    {
++        surface->show_last_frame = FALSE;
++        /* An offscreen window whose toplevel belongs to another process isn't inside that, and
++         * keeps its contents. The frame counts even when it can't be shown yet, in a minimized
++         * toplevel: there may be no other one to show when that is restored. */
++        if (other_process) surface->has_frame = TRUE;
++    }
+ 
+     /* right after vkQueuePresentKHR the frame usually hasn't reached the offscreen window yet;
+      * for a new surface that would show black, so let the damage event copy its first frame.
+@@ -683,7 +691,7 @@ static void X11DRV_client_surface_present( struct client_surface *client, HDC hd
+         rect_dst = surface->last_dst;
+         SetRect( &rect_src, 0, 0, surface->changes.width, surface->changes.height );
+         region = 0;
+-        if (surface->last_frame) surface->show_last_frame = TRUE;
++        if (surface->last_frame && !other_process) surface->show_last_frame = TRUE;
+     }
+     else
+     {
+diff --git a/include/wine/gdi_driver.h b/include/wine/gdi_driver.h
+index 731bb210..1bda33e5 100644
+--- a/include/wine/gdi_driver.h
++++ b/include/wine/gdi_driver.h
+@@ -292,6 +292,7 @@ W32KAPI void client_surface_add_ref( struct client_surface *surface );
+ W32KAPI void client_surface_release( struct client_surface *surface );
+ W32KAPI void client_surface_present( struct client_surface *surface );
+ W32KAPI void present_client_surfaces( HWND hwnd );
++W32KAPI void update_other_process_descendants( HWND hwnd );
+ W32KAPI void update_client_surfaces( HWND hwnd );
+ W32KAPI void detach_client_surfaces( HWND hwnd );
+ 

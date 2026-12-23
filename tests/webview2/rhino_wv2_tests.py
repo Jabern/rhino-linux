@@ -568,22 +568,48 @@ def _():
         masks.append(t)
         page_shows(src, "floated", px, t)
         assert wv.ExecuteScript("return document.title") == "dock", "the WebView lost its page"
-        # minimized and restored: Wine cut the page away while it was minimized and must give
-        # it its area back (patch 34; a window manager slow to show a floated window does the same)
-        user32.ShowWindow(h, 6)  # SW_MINIMIZE
-        pump_until(lambda: False, 2)
-        assert user32.IsIconic(h), "the floated window was not minimized"
-        user32.ShowWindow(h, 9)  # SW_RESTORE
-        pump_until(lambda: False, 2)
-        k, c, t, px = src.check_input("restored", need, probe=wv)
-        masks.append(t)
-        restored = None
-        try:
-            page_shows(src, "restored", px, t)
-        except AssertionError as e:  # reported at the end; a resize brings the page back for the steps below
-            restored = str(e)
+        # Minimized and restored by the program: the window manager maps the X window only after
+        # the browser has shown its last frame again (patch 41), and Wine cuts a page of
+        # WebView2-Linux away while minimized and must give it its area back (patch 34; a window
+        # manager slow to show a floated window does the same). Without patch 41 Edge's page
+        # often stays black, not each time: several restores. A black page is reported at the
+        # end; a resize brings it back for the steps below.
+        restored = []
+        def minimize_restore(gap, change=None):
+            user32.ShowWindow(h, 6)  # SW_MINIMIZE
+            pump_until(lambda: False, gap)
+            assert user32.IsIconic(h), "the floated window was not minimized"
+            if change:
+                wv.ExecuteScript("document.body.style.background='%s'; return 1" % change)
+                pump_until(lambda: False, 1.5)
+            user32.ShowWindow(h, 9)  # SW_RESTORE
+            pump_until(lambda: False, 2)
+        def resize():
             user32.SetWindowPos(h, None, 0, 0, src.form.Width + 1, src.form.Height, 0x0002 | 0x0004)  # NOMOVE | NOZORDER
             pump_until(lambda: False, 2)
+        for n, gap in enumerate((2, 0.1, 0.5, 1)):
+            minimize_restore(gap)
+            step = "restored-%d" % (n + 1)
+            k, c, t, px = src.check_input(step, need, probe=wv)
+            masks.append(t)
+            try:
+                page_shows(src, step, px, t)
+            except AssertionError as e:
+                restored.append(str(e))
+                resize()
+        # a page that changes while minimized: the new one shows after the restore, not the old
+        minimize_restore(1, "#393")
+        k, c, t, px = src.check_input("restored-changed", need, probe=wv)
+        masks.append(t)
+        green = lambda px: px is not None and px[1] > 130 and px[2] < 110
+        if not green(px):
+            pump_until(lambda: False, 5)
+            later = src.check_input("restored-changed-later", need, probe=wv)[3]
+            if not green(later):
+                restored.append("the page changed while minimized doesn't show: %s; 5 s later %s" % (t, later))
+                resize()
+        wv.ExecuteScript("document.body.style.background='#36c'; return 1")
+        pump_until(lambda: False, 1)
         # floated in a frame window of its own
         frame = InputForm("WV2 float frame")
         fhost = ctypes.c_void_p(int(frame.form.NativeHandle.ToInt64()))
@@ -603,7 +629,7 @@ def _():
         k, c, t, redocked = dst.check_input("re-docked", need, probe=wv)
         masks.append(t)
         assert wv.ExecuteScript("return document.title") == "dock", "the WebView lost its page"
-        assert blue(framed), "the page did not show in the frame either (setup): " + tf
+        assert blue(framed), "; ".join(restored + ["the page did not show in the frame either (setup): " + tf])
         if not blue(redocked):  # what it takes to come back: time, or a repaint
             pump_until(lambda: False, 5)
             later = dst.check_input("re-docked-later", need, probe=wv)[3]
@@ -624,7 +650,7 @@ def _():
             # with 38 v2 and v3 Edge's page stayed black here, until the dock was resized (README.md)
             assert False, ("the page is gone from the re-docked WebView: %s; 5 s later %s; redrawn %s; "
                            "form moved 1 px %s; dock 1 px wider %s" % (t, later, redrawn, moved, resized))
-        assert not restored, restored
+        assert not restored, "; ".join(restored)
     finally:
         if docked[0]:  # a failed docked step: make it a top-level form again before closing
             user32.SetWindowLongW(h, GWL_STYLE, signed(style))
