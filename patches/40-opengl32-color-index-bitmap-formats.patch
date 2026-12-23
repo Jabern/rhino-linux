@@ -1,0 +1,92 @@
+--- a/dlls/opengl32/tests/opengl.c
++++ b/dlls/opengl32/tests/opengl.c
+@@ -2562,6 +2562,62 @@
+     ok( ret, "GetDIBits failed, error %lu\n", GetLastError() );
+ }
+ 
++static void test_bitmap_color_index_depth(void)
++{
++    static const BITMAPINFO info = {{ sizeof(BITMAPINFOHEADER), 64, 64, 1, 32 }};
++    static const float vertices[] = { -1.0f, -1.0f, 0.0f,  0.0f, -1.0f, 0.0f,  0.0f, 1.0f, 0.0f,  -1.0f, 1.0f, 0.0f };
++    static const GLuint indices[] = { 0, 1, 2, 3 };
++    PIXELFORMATDESCRIPTOR pfd = { sizeof(pfd), 1 };
++    GLuint *depth;
++    HBITMAP bitmap, old;
++    HGLRC context;
++    HDC hdc;
++    int format;
++    BOOL ret;
++
++    /* VisualARQ draws into such a bitmap to find the hidden lines, and only reads the depth back */
++    pfd.dwFlags = PFD_DRAW_TO_BITMAP | PFD_SUPPORT_GDI | PFD_SUPPORT_OPENGL;
++    pfd.iPixelType = PFD_TYPE_COLORINDEX;
++    pfd.cDepthBits = 32;
++
++    hdc = CreateCompatibleDC( 0 );
++    bitmap = CreateDIBSection( hdc, &info, DIB_RGB_COLORS, NULL, NULL, 0 );
++    ok( !!bitmap, "CreateDIBSection failed, error %lu\n", GetLastError() );
++    old = SelectObject( hdc, bitmap );
++
++    format = ChoosePixelFormat( hdc, &pfd );
++    ok( format > 0, "ChoosePixelFormat failed, error %lu\n", GetLastError() );
++    ret = SetPixelFormat( hdc, format, &pfd );
++    ok( ret, "SetPixelFormat failed, error %lu\n", GetLastError() );
++    context = wglCreateContext( hdc );
++    ok( !!context, "wglCreateContext failed, error %lu\n", GetLastError() );
++    ret = wglMakeCurrent( hdc, context );
++    ok( ret, "wglMakeCurrent failed, error %lu\n", GetLastError() );
++
++    if (context && ret && (depth = calloc( 64 * 64, sizeof(*depth) )))
++    {
++        glViewport( 0, 0, 64, 64 );
++        glClearDepth( 1.0 );
++        glEnable( GL_DEPTH_TEST );
++        glClear( GL_DEPTH_BUFFER_BIT );
++        glEnableClientState( GL_VERTEX_ARRAY );
++        glVertexPointer( 3, GL_FLOAT, 0, vertices );
++        glDrawElements( GL_QUADS, 4, GL_UNSIGNED_INT, indices );
++        glFlush();
++        glReadPixels( 0, 0, 64, 64, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, depth );
++        ok( depth[32 * 64 + 16] > 0x7f000000 && depth[32 * 64 + 16] < 0x81000000,
++            "got depth %#x in the quad\n", depth[32 * 64 + 16] );
++        ok( depth[32 * 64 + 48] > 0xff000000, "got depth %#x outside the quad\n", depth[32 * 64 + 48] );
++        free( depth );
++    }
++
++    wglMakeCurrent( NULL, NULL );
++    wglDeleteContext( context );
++    SelectObject( hdc, old );
++    DeleteObject( bitmap );
++    DeleteDC( hdc );
++}
++
+ static void test_bitmap_rendering( BOOL use_dib )
+ {
+     static const RECT expect_rect = {0, 0, 4, 4}, expect_rect2 = {0, 0, 12, 12};
+@@ -6204,6 +6260,7 @@
+ 
+     test_bitmap_rendering( TRUE );
+     test_bitmap_rendering( FALSE );
++    test_bitmap_color_index_depth();
+     test_16bit_bitmap_rendering();
+     test_d3dkmt_rendering();
+     test_minimized();
+--- a/dlls/opengl32/wgl.c
++++ b/dlls/opengl32/wgl.c
+@@ -1656,6 +1656,16 @@
+         bestStereo = format.dwFlags & PFD_STEREO;
+     }
+ 
++    /* Windows has generic color index formats for bitmaps, host drivers only have RGBA ones. Depth
++     * and stencil work the same with either: VisualARQ only reads the depth buffer back. */
++    if (!best_format && is_memdc && ppfd->iPixelType == PFD_TYPE_COLORINDEX && (ppfd->dwFlags & PFD_DRAW_TO_BITMAP))
++    {
++        format = *ppfd;
++        format.iPixelType = PFD_TYPE_RGBA;
++        WARN( "no color index format for memory DC %p, looking for an RGBA one\n", hdc );
++        return wglChoosePixelFormat( hdc, &format );
++    }
++
+     TRACE( "returning %u\n", best_format );
+     return best_format;
+ }

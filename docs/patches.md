@@ -1,6 +1,6 @@
 # Wine Patches Reference
 
-This repository keeps 38 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
+This repository keeps 39 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
 
 Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they follow up, and removed eight patches that had no effect for Rhino or worked against Windows' behavior: see [Removed in 1.5.11](#removed-in-1511) and [Old numbers](#old-numbers).
 
@@ -48,6 +48,7 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 | 37 | [`37-ntdll-loader-lock-thread-exit`](../patches/37-ntdll-loader-lock-thread-exit.patch) | `ntdll` | Exiting threads don't wait forever for the loader lock |
 | 38 | [`38-winex11-child-x-windows-follow-setparent`](../patches/38-winex11-child-x-windows-follow-setparent.patch) | `winex11.drv` | Web panels don't go blank when docked or floated, the window they go to keeps its keys and clicks (v2), a panel docked back from a floating window keeps its page (v3), and so does Edge's (v4) |
 | 39 | [`39-rgb9rast-wpf-software-3d`](../patches/39-rgb9rast-wpf-software-3d.patch) | `rgb9rast` | WPF draws 3D in software mode: plug-ins' 3D views (Octopus) aren't white, and Rhino 8 doesn't hang on them |
+| 40 | [`40-opengl32-color-index-bitmap-formats`](../patches/40-opengl32-color-index-bitmap-formats.patch) | `opengl32` | VisualARQ's Hidden display mode prints as vector |
 
 ---
 
@@ -302,6 +303,15 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 - **Problem**: in software mode (`RHINO_WPF=software`, `DisableHWAcceleration=1`, and always in Rhino 7), WPF draws 2D on the CPU but 3D on a `D3DDEVTYPE_SW` Direct3D 9 device. For that it loads `RGB9Rast.dll` (`RGB9Rast_2.dll` before Vista), a Windows system DLL, and passes its `D3D9GetSWInfo` to `IDirect3D9::RegisterSoftwareDevice`. Wine has no such DLL. In Rhino 7 and 9, WPF's render thread then failed (0x88980406, `RhinoDotNetCrash.txt`) and windows with a `Viewport3D`, such as Octopus's solver, stayed white. In Rhino 8 the window usually hung Rhino when it opened: the UI thread waited in `CMilChannel::WaitForNextMessage` for a frame the idle render thread (`CPartitionManager::GetWork`) never reported.
 - **Solution**: a builtin `rgb9rast.dll` that exports `D3D9GetSWInfo` (a stub that is never called). Wine's d3d9 and DXVK 2.4 return success from `RegisterSoftwareDevice` without calling it, and create the `D3DDEVTYPE_SW` device on their own renderer, so the 3D content is drawn on the GPU while the rest of WPF stays in software. Wine puts the DLL in a prefix's `system32` when it updates the prefix for a runtime build (a new `wine.inf`); it isn't found before that, so a copied runtime with the same `wine.inf` date as the prefix needs `wineboot -u`.
 - **Checked**: `tests/wpf/run_wpf3d.py` (a `Viewport3D` window opened, maximized, restored, minimized and resized). Software mode without the patch: Rhino 7 and 9 white with a crash log, Rhino 8 hung (6 of 7 runs). With it, every step is drawn with no crash log: Rhino 9.1 in 6 of 6 runs (one with a MinGW-built stand-in), Rhino 8.36 in 3 of 3, Rhino 7 in 2 of 2; one more Rhino 7 run that waited 1.5 s instead of 4 s was still white right after opening, then drew. GPU mode still passes in Rhino 8 and 9. A WPF window without 3D was already drawn in software mode in Rhino 8 without the patch. Wine's builtin d3d9 in software mode and the 32-bit DLL were not run.
+
+---
+
+### Patch 40: RGBA Formats for Color Index Requests on Bitmaps
+- **Subsystem**: `dlls/opengl32/wgl.c`, `tests/opengl.c`
+- **Reported by**: [korbireischl](https://github.com/korbireischl), [issue #17](https://github.com/Jabern/rhino-linux/issues/17)
+- **Problem**: layout details in VisualARQ's Hidden display mode were blank in vector prints and PDFs; raster ones were right. For a vector print VisualARQ (`Tibidabo21.dll`) draws the model with OpenGL on a DIB section and reads the depth buffer back to find the hidden lines. It asks `ChoosePixelFormat` for `PFD_DRAW_TO_BITMAP | PFD_SUPPORT_GDI | PFD_SUPPORT_OPENGL`, `PFD_TYPE_COLORINDEX`, 32 depth bits. Windows' GDI implementation has color index formats for bitmaps; Linux drivers only have RGBA ones, so Wine returned 0. VisualARQ carries on without a context, reads back no depth, and takes every line as hidden.
+- **Solution**: when a memory DC gets a request for a color index format with `PFD_DRAW_TO_BITMAP` and there is none, `wglChoosePixelFormat` looks again for an RGBA one. Depth and stencil work the same with either. A program that draws in color index mode (`glIndex`) would get wrong colors instead of no context.
+- **Checked**: Rhino 8.38 with VisualARQ 3.13.1 on an NVIDIA GPU, printed to PDF from a script. Without the patch all 14 vector PDFs are blank (two boxes in a perspective and a parallel detail, and the reporter's file); with it all 14 have their lines, the boxes' hidden lines are left out as in the raster PDF, and the reporter's file has 106 line segments, as in the PDF they made on Windows. The Wine test added with it fails without the patch and passes with it, and no other result of `opengl32_test` changes (NVIDIA). A small program with the same request reads the right depth back on NVIDIA, llvmpipe and Zink, and gets no format on any of them without the patch. Not checked: Mesa's hardware drivers (AMD, Intel), Rhino's Print dialog, Rhino 7 and 9, the test on Windows, and a large VisualARQ project.
 
 ## Replaced in Wine 12.0-rc1
 
