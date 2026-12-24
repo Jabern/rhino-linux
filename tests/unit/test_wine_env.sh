@@ -34,4 +34,5 @@ check "setup's Wine calls" "$T/home/.wine-rhino9"
 [ -z "$(ls -A "$T/other")" ] && echo "PASS the other prefix is untouched" || { echo "FAIL the other prefix was written to"; fail=1; }
 RHINO_PREFIX= ; rm -rf "$T/home/.wine-rhino9" "$T/cfg"; rhino_in "$T/other" "Rhino 7"
 run "$REPO/tools/rhino-linux"; check "a Rhino installed there before, and no other, still opens" "$T/other"
+run "$REPO/tools/rhino-linux" --version 7; check "the same with its version" "$T/other"
 exit $fail

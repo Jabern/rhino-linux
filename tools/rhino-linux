@@ -118,12 +118,16 @@ if [ -n "$ENV_PREFIX" ]; then
     export WINEPREFIX="$ENV_PREFIX"
 elif [ -n "$REQ_VERSION" ]; then
     export WINEPREFIX="$(rhino_prefix_for "$REQ_VERSION")"
+    # installed with WINEPREFIX set by an earlier release, and nowhere else
+    if [ -n "${RHINO_INHERITED_PREFIX:-}" ] && ! find_rhino_dir "$WINEPREFIX" "$REQ_VERSION" >/dev/null &&
+       find_rhino_dir "$RHINO_INHERITED_PREFIX" "$REQ_VERSION" >/dev/null; then
+        export WINEPREFIX="$RHINO_INHERITED_PREFIX"
+    fi
 else
     newest="$(rhino_newest_version)"
     if [ -n "$newest" ]; then
         export WINEPREFIX="$(rhino_prefix_for "$newest")"
-    elif [ -n "$RHINO_INHERITED_PREFIX" ] && find_rhino_dir "$RHINO_INHERITED_PREFIX" >/dev/null; then
-        # the only Rhino there is, installed with WINEPREFIX set by an earlier release
+    elif [ -n "${RHINO_INHERITED_PREFIX:-}" ] && find_rhino_dir "$RHINO_INHERITED_PREFIX" >/dev/null; then
         export WINEPREFIX="$RHINO_INHERITED_PREFIX"
     else
         export WINEPREFIX="$(rhino_legacy_prefix)"

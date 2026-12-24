@@ -24,7 +24,7 @@ index 90a9a5f..a44e3f7 100644
  extern void IPADDRESS_Register(void);
  extern void LISTVIEW_Register(void);
 diff --git a/dlls/comctl32/header.c b/dlls/comctl32/header.c
-index 2543e0a..ec1fa01 100644
+index 2543e0a..410851a 100644
 --- a/dlls/comctl32/header.c
 +++ b/dlls/comctl32/header.c
 @@ -87,6 +87,7 @@ typedef struct
@@ -49,7 +49,7 @@ index 2543e0a..ec1fa01 100644
  
 +/* HDM_SETORDERARRAY sends no notification, and applications send it to a listview's
 + * header themselves. The listview caches the column rectangles: this flag, in its own
-+ * data, tells it that they changed. The header is its child and is destroyed first. */
++ * data, tells it that they changed. It takes the flag back when it is destroyed. */
 +void HEADER_SetReorderFlag(HWND hwnd, BOOL *flag)
 +{
 +    HEADER_INFO *infoPtr = (HEADER_INFO *)GetWindowLongPtrW(hwnd, 0);
@@ -61,7 +61,7 @@ index 2543e0a..ec1fa01 100644
  HEADER_Register (void)
  {
 diff --git a/dlls/comctl32/listview.c b/dlls/comctl32/listview.c
-index fc27599..2137982 100644
+index fc27599..db4f665 100644
 --- a/dlls/comctl32/listview.c
 +++ b/dlls/comctl32/listview.c
 @@ -1698,6 +1698,7 @@ static INT LISTVIEW_CreateHeader(LISTVIEW_INFO *infoPtr)
@@ -72,7 +72,7 @@ index fc27599..2137982 100644
  
      /* set header unicode format */
      SendMessageW(infoPtr->hwndHeader, HDM_SETUNICODEFORMAT, TRUE, 0);
-@@ -10312,6 +10313,53 @@ static LRESULT LISTVIEW_TrackMouse(const LISTVIEW_INFO *infoPtr, POINT pt)
+@@ -10312,6 +10313,64 @@ static LRESULT LISTVIEW_TrackMouse(const LISTVIEW_INFO *infoPtr, POINT pt)
  }
  
  
@@ -81,6 +81,7 @@ index fc27599..2137982 100644
 + * handles it. Otherwise the messages that follow are handled as they come. */
 +static BOOL LISTVIEW_WaitForClick(HWND hwnd, POINT *pt)
 +{
++    BOOL released = FALSE;
 +    MSG msg;
 +    RECT r;
 +
@@ -93,10 +94,20 @@ index fc27599..2137982 100644
 +    SetCapture(hwnd);
 +    while (GetCapture() == hwnd)
 +    {
-+        BOOL ret = GetMessageW(&msg, 0, 0, 0);
-+
-+        if (!ret) PostQuitMessage(msg.wParam);
-+        if (ret <= 0) break;
++        if (!PeekMessageW(&msg, 0, 0, 0, PM_REMOVE))
++        {
++            /* The release can go to a window of another thread that came to the
++             * foreground. Look for a message once more before giving up on it. */
++            if (released) break;
++            if (MsgWaitForMultipleObjects(0, NULL, FALSE, 100, QS_ALLINPUT) == WAIT_TIMEOUT)
++                released = !(GetAsyncKeyState(VK_LBUTTON) & 0x8000);
++            continue;
++        }
++        if (msg.message == WM_QUIT)
++        {
++            PostQuitMessage(msg.wParam);
++            break;
++        }
 +
 +        if (msg.hwnd == hwnd && (msg.message == WM_MOUSEMOVE || msg.message == WM_LBUTTONUP))
 +        {
@@ -108,7 +119,7 @@ index fc27599..2137982 100644
 +                *pt = pos;
 +                return IsWindow(hwnd);
 +            }
-+            if (PtInRect(&r, pos)) continue;
++            if (PtInRect(&r, pos) && (msg.wParam & MK_LBUTTON)) continue;
 +
 +            ReleaseCapture();
 +            PostMessageW(hwnd, msg.message, msg.wParam, msg.lParam);
@@ -126,7 +137,7 @@ index fc27599..2137982 100644
  /***
   * DESCRIPTION:
   * Processes mouse down messages (left mouse button).
-@@ -10327,6 +10375,7 @@ static LRESULT LISTVIEW_TrackMouse(const LISTVIEW_INFO *infoPtr, POINT pt)
+@@ -10327,6 +10386,7 @@ static LRESULT LISTVIEW_TrackMouse(const LISTVIEW_INFO *infoPtr, POINT pt)
  static LRESULT LISTVIEW_LButtonDown(LISTVIEW_INFO *infoPtr, WORD wKey, INT x, INT y)
  {
    LVHITTESTINFO lvHitTestInfo;
@@ -134,7 +145,7 @@ index fc27599..2137982 100644
    POINT pt = { x, y };
    INT nItem;
  
-@@ -10418,7 +10467,12 @@ static LRESULT LISTVIEW_LButtonDown(LISTVIEW_INFO *infoPtr, WORD wKey, INT x, IN
+@@ -10418,7 +10478,12 @@ static LRESULT LISTVIEW_LButtonDown(LISTVIEW_INFO *infoPtr, WORD wKey, INT x, IN
          LISTVIEW_DeselectAll(infoPtr);
      ReleaseCapture();
    }
@@ -148,6 +159,16 @@ index fc27599..2137982 100644
    return 0;
  }
  
+@@ -10535,6 +10600,9 @@ static LRESULT LISTVIEW_NCDestroy(LISTVIEW_INFO *infoPtr)
+   if (infoPtr->clrBk != CLR_NONE) DeleteObject(infoPtr->hBkBrush);
+   if (infoPtr->hBkBitmap) DeleteObject(infoPtr->hBkBitmap);
+ 
++  /* a header that the application moved to another window is still there */
++  if (IsWindow(infoPtr->hwndHeader)) HEADER_SetReorderFlag(infoPtr->hwndHeader, NULL);
++
+   SetWindowLongPtrW(infoPtr->hwndSelf, 0, 0);
+ 
+   Free(infoPtr);
 diff --git a/dlls/comctl32/tests/listview.c b/dlls/comctl32/tests/listview.c
 index ca1c60a..7d9693d 100644
 --- a/dlls/comctl32/tests/listview.c

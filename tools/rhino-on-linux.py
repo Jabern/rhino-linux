@@ -32,6 +32,8 @@ IN_FLATPAK = bool(os.environ.get("FLATPAK_ID"))
 # Wine settings from the login profile are for other programs (see tools/rhino-versions.sh)
 for _name in ("WINEPREFIX", "WINEARCH", "WINESERVER", "WINELOADER", "WINEDLLPATH"):
     os.environ.pop(_name, None)
+if IN_FLATPAK and not os.access(os.environ.get("WINE") or "/nonexistent", os.X_OK):
+    os.environ.pop("WINE", None)   # the system's Wine isn't in the Flatpak
 DATA_HOME = os.environ.get("XDG_DATA_HOME", os.path.join(HOME, ".local/share"))
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".config")), "rhino-linux")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config")
@@ -160,6 +162,20 @@ def prefix_for(version):
     if IN_FLATPAK:
         return os.path.join(DATA_HOME, f"prefix-rhino{version}")
     return os.path.join(HOME, f".wine-rhino{version}")
+
+
+def own_prefix(prefix):
+    """Whether this project made the prefix. Another one (--prefix, or a WINEPREFIX in
+    the profile with releases before 1.5.55) can hold other programs."""
+    ours = [os.path.join(DATA_HOME, "prefix")] + [os.path.join(DATA_HOME, f"prefix-rhino{v}") for v in RHINO_VERSIONS]
+    ours += [os.path.join(HOME, ".wine-rhino")] + [os.path.join(HOME, f".wine-rhino{v}") for v in RHINO_VERSIONS]
+    return os.path.realpath(prefix) in [os.path.realpath(p) for p in ours]
+
+
+def rhino_folders(prefix, versions):
+    """Rhino's program folders in a prefix that isn't ours: all that uninstalling removes there."""
+    return [os.path.join(prefix, "drive_c/Program Files", name) for v in versions for name in RHINO_DIRS[v]
+            if os.path.isdir(os.path.join(prefix, "drive_c/Program Files", name))]
 
 
 def shaders_pending(versions):
@@ -1490,14 +1506,19 @@ class Window(Adw.ApplicationWindow):
 
     def uninstall_targets(self, version=None):
         """Only paths this project created: Wine prefixes, our runtime, our files.
-        With a version, only that version's prefix."""
+        With a version, only that version's prefix. A prefix that isn't ours stays,
+        without Rhino's program folder."""
         data = os.environ.get("XDG_DATA_HOME", os.path.join(HOME, ".local/share"))
         prefixes = {prefix_for(v) for v in ([version] if version else RHINO_VERSIONS)}
         if not version:
             prefixes.add(legacy_prefix())
+        elif not own_prefix(prefix_for(version)):
+            pass  # only Rhino's folder goes: another version there can stay
         elif any(prefix_for(v) == prefix_for(version) for v in RHINO_VERSIONS if v != version and v in installed_versions()):
             prefixes = set()  # an old shared prefix also holds another version: keep it
-        targets = sorted(p for p in prefixes if os.path.isdir(os.path.join(p, "drive_c")))
+        targets = sorted(p for p in prefixes if own_prefix(p) and os.path.isdir(os.path.join(p, "drive_c")))
+        for p in sorted(p for p in prefixes if not own_prefix(p)):
+            targets += rhino_folders(p, [version] if version else RHINO_VERSIONS)
         if version:
             return self.safe_targets(targets + menu_files(version) if targets else [])
         runtime = os.path.dirname(os.path.dirname(wine_path()))
@@ -1557,9 +1578,14 @@ class Window(Adw.ApplicationWindow):
                               "another Rhino. Use Rhino's own uninstaller (Windows Settings) or uninstall everything.")
             return
         what = rhino_name(version) if version else "Rhino"
-        dialog = Adw.AlertDialog(heading=f"Uninstall {what}?",
-                                 body=f"This removes {what}, its settings and the Windows environment it runs in:\n\n"
-                                      + "\n".join(targets) + "\n\nYour own models in Documents are not touched.")
+        others = sorted({p for p in (prefix_for(v) for v in ([version] if version else RHINO_VERSIONS)) if not own_prefix(p)})
+        body = f"This removes {what}, its settings and the Windows environment it runs in:\n\n"
+        if others:
+            body = f"This removes {what}:\n\n"
+        body += "\n".join(targets) + "\n\nYour own models in Documents are not touched."
+        if others:
+            body += "\n\nThis Wine folder can hold other programs, so it stays, with Rhino's settings:\n" + "\n".join(others)
+        dialog = Adw.AlertDialog(heading=f"Uninstall {what}?", body=body)
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("remove", "Uninstall")
         dialog.set_response_appearance("remove", Adw.ResponseAppearance.DESTRUCTIVE)
@@ -1570,6 +1596,8 @@ class Window(Adw.ApplicationWindow):
                 return
 
             def removed(_result, error):
+                if version and others:
+                    write_config(f"RHINO_PREFIX_{version}", "")   # installed again, it gets its own
                 self.show_start()
                 if error is None:
                     self.toast(f"{what} was uninstalled")
