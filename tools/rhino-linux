@@ -15,7 +15,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
 # Explicit environment variables take precedence over saved config
-ENV_PREFIX="${RHINO_PREFIX:-${WINEPREFIX:-}}"
+ENV_PREFIX="${RHINO_PREFIX:-}"
 
 # What this was started with, for the crash window's restart (rhino-watch.py)
 start_env=""
@@ -122,6 +122,9 @@ else
     newest="$(rhino_newest_version)"
     if [ -n "$newest" ]; then
         export WINEPREFIX="$(rhino_prefix_for "$newest")"
+    elif [ -n "$RHINO_INHERITED_PREFIX" ] && find_rhino_dir "$RHINO_INHERITED_PREFIX" >/dev/null; then
+        # the only Rhino there is, installed with WINEPREFIX set by an earlier release
+        export WINEPREFIX="$RHINO_INHERITED_PREFIX"
     else
         export WINEPREFIX="$(rhino_legacy_prefix)"
     fi

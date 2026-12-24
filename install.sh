@@ -57,7 +57,7 @@ WINE_RELEASE_SHA256="37a704a82fc83f85b1d9271db74ad80e713c911b968b2395620ca156140
 
 # Prefix: given with --prefix or RHINO_PREFIX, else chosen per Rhino version
 # once the version is known (after the options are parsed).
-TARGET_PREFIX="${RHINO_PREFIX:-${WINEPREFIX:-}}"
+TARGET_PREFIX="${RHINO_PREFIX:-}"
 RHINO_VERSION="${RHINO_VERSION:-}"
 
 # Detect Linux Distribution

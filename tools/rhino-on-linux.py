@@ -29,6 +29,9 @@ APP_ID = "io.github.jabern.RhinoOnLinux"
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 HOME = os.path.expanduser("~")
 IN_FLATPAK = bool(os.environ.get("FLATPAK_ID"))
+# Wine settings from the login profile are for other programs (see tools/rhino-versions.sh)
+for _name in ("WINEPREFIX", "WINEARCH", "WINESERVER", "WINELOADER", "WINEDLLPATH"):
+    os.environ.pop(_name, None)
 DATA_HOME = os.environ.get("XDG_DATA_HOME", os.path.join(HOME, ".local/share"))
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".config")), "rhino-linux")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config")

@@ -32,7 +32,7 @@ REPO_DIR="$(dirname "$SCRIPT_DIR")"
 . "$SCRIPT_DIR/rhino-versions.sh"
 
 # Default values: the prefix is settled once the version is known
-TARGET_PREFIX="${RHINO_PREFIX:-${WINEPREFIX:-}}"
+TARGET_PREFIX="${RHINO_PREFIX:-}"
 RHINO_VERSION="${RHINO_VERSION:-}"
 
 WINE_BIN="${WINE:-}"

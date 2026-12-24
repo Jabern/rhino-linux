@@ -48,6 +48,7 @@ jobs:
           bash tests/unit/test_launcher_args.sh
           python3 tests/unit/test_crash_report.py
           bash tests/unit/test_crash_watch.sh
+          bash tests/unit/test_wine_env.sh
 
       - name: Install into a fresh home folder and check the result
         run: tests/setup-test.sh

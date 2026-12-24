@@ -1,6 +1,6 @@
 # Wine Patches for Rhinoceros on Linux
 
-This directory contains 40 topic patches for Wine 12.0-rc1 that make **McNeel Rhinoceros** run on Linux under X11 / Xwayland: viewports, WebView2 panels, Cloud Zoo sign-in, menus and window management. Patches that fix the same feature are kept as one patch. [docs/patches.md](../docs/patches.md) explains each patch and records which patches upstream Wine has replaced.
+This directory contains 41 topic patches for Wine 12.0-rc1 that make **McNeel Rhinoceros** run on Linux under X11 / Xwayland: viewports, WebView2 panels, Cloud Zoo sign-in, menus and window management. Patches that fix the same feature are kept as one patch. [docs/patches.md](../docs/patches.md) explains each patch and records which patches upstream Wine has replaced.
 
 ---
 
@@ -48,6 +48,7 @@ This directory contains 40 topic patches for Wine 12.0-rc1 that make **McNeel Rh
 | **39** | `39-rgb9rast-wpf-software-3d.patch` | `rgb9rast` (new) | Adds `rgb9rast.dll`, the Direct3D 9 software rasterizer plug-in WPF loads to draw 3D in software mode. Without it, WPF's render thread fails and 3D views (e.g. Octopus) stay white with "Panels and dialogs: Software" ([issue #16](https://github.com/Jabern/rhino-linux/issues/16)). Wine's d3d9 and DXVK accept the registration and draw the software device on their own renderer. |
 | **40** | `40-opengl32-color-index-bitmap-formats.patch` | `opengl32` | `ChoosePixelFormat` offers an RGBA format when a program asks for a color index one to draw on a bitmap, which Windows has and Linux drivers don't. VisualARQ draws the model's depth that way to find hidden lines: vector prints and PDFs of its Hidden display mode were blank ([issue #17](https://github.com/Jabern/rhino-linux/issues/17)). |
 | **41** | `41-winex11-other-processes-frames-after-restore.patch` | `winex11.drv`, `win32u` | Pages of Microsoft's Edge WebView2 don't stay black after a program minimizes and restores their window: the browser's windows show their last frames again once the X window is mapped, and a frame that came while minimized isn't lost. |
+| **42** | `42-comctl32-listview-clicks-header-order.patch` | `comctl32` | Rhino 7: the check boxes of the Toolbars options page can be clicked (list views send `NM_CLICK` before `WM_LBUTTONDOWN` returns, which .NET's `ListView` relies on), and the status bar's layer popup draws its columns in the right places (list views notice a new column order set on their header). |
 
 ---
 

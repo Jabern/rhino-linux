@@ -11,6 +11,12 @@
 
 RHINO_VERSIONS="9 8 7"   # newest first
 
+# Wine settings exported in a login profile are for other programs, and reach these
+# scripts, the Flatpak's too: Rhino was installed into the prefix of such a WINEPREFIX.
+# RHINO_PREFIX or --prefix choose Rhino's prefix, RHINO_WINESERVER its wineserver.
+RHINO_INHERITED_PREFIX="${WINEPREFIX:-}"
+unset WINEPREFIX WINEARCH WINESERVER WINELOADER WINEDLLPATH
+
 RHINO_CONFIG_FILE="${RHINO_CONFIG_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/rhino-linux/config}"
 
 # Program Files folders of a major version, '|'-separated, preferred first.

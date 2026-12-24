@@ -1,0 +1,186 @@
+From: Jabern <Jabern@users.noreply.github.com>
+Subject: [PATCH] comctl32: Send NM_CLICK from WM_LBUTTONDOWN and follow the header's order in listviews
+
+A listview sent NM_CLICK when it got WM_LBUTTONUP. Native waits for the button in
+WM_LBUTTONDOWN, until it is released or the mouse is dragged, and sends NM_CLICK from
+there. .NET's ListView depends on it: it handles WM_LBUTTONUP without passing it on,
+and raises MouseClick from NM_CLICK, so MouseClick never came. Rhino 7's Toolbars
+options toggle a toolbar's check box in it.
+
+HDM_SETORDERARRAY sends no notification, so a listview whose header got it from the
+application kept the column rectangles of the old order: Rhino 7's layer popup drew
+the layer's name over the other columns.
+---
+diff --git a/dlls/comctl32/comctl32.h b/dlls/comctl32/comctl32.h
+index 90a9a5f..a44e3f7 100644
+--- a/dlls/comctl32/comctl32.h
++++ b/dlls/comctl32/comctl32.h
+@@ -257,6 +257,7 @@ extern void ANIMATE_Register(void);
+ extern void COMBOEX_Register(void);
+ extern void DATETIME_Register(void);
+ extern void HEADER_Register(void);
++extern void HEADER_SetReorderFlag(HWND hwnd, BOOL *flag);
+ extern void HOTKEY_Register(void);
+ extern void IPADDRESS_Register(void);
+ extern void LISTVIEW_Register(void);
+diff --git a/dlls/comctl32/header.c b/dlls/comctl32/header.c
+index 2543e0a..ec1fa01 100644
+--- a/dlls/comctl32/header.c
++++ b/dlls/comctl32/header.c
+@@ -87,6 +87,7 @@ typedef struct
+     HEADER_ITEM *items;		/* pointer to array of HEADER_ITEM's */
+     INT         *order;         /* array of item IDs indexed by order */
+     BOOL	bRectsValid;	/* validity flag for bounding rectangles */
++    BOOL       *reordered;	/* set when HDM_SETORDERARRAY moves items (for a listview) */
+ } HEADER_INFO;
+ 
+ 
+@@ -1395,6 +1396,7 @@ HEADER_SetOrderArray(HEADER_INFO *infoPtr, INT size, const INT *order)
+         lpItem->iOrder = i;
+     }
+     HEADER_SetItemBounds(infoPtr);
++    if (infoPtr->reordered) *infoPtr->reordered = TRUE;
+     InvalidateRect(infoPtr->hwndSelf, NULL, FALSE);
+ 
+     NotifyWinEvent(EVENT_OBJECT_REORDER, infoPtr->hwndSelf, OBJID_CLIENT, CHILDID_SELF);
+@@ -2288,6 +2290,16 @@ HEADER_WindowProc (HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+ }
+ 
+ 
++/* HDM_SETORDERARRAY sends no notification, and applications send it to a listview's
++ * header themselves. The listview caches the column rectangles: this flag, in its own
++ * data, tells it that they changed. The header is its child and is destroyed first. */
++void HEADER_SetReorderFlag(HWND hwnd, BOOL *flag)
++{
++    HEADER_INFO *infoPtr = (HEADER_INFO *)GetWindowLongPtrW(hwnd, 0);
++
++    if (infoPtr) infoPtr->reordered = flag;
++}
++
+ VOID
+ HEADER_Register (void)
+ {
+diff --git a/dlls/comctl32/listview.c b/dlls/comctl32/listview.c
+index fc27599..2137982 100644
+--- a/dlls/comctl32/listview.c
++++ b/dlls/comctl32/listview.c
+@@ -1698,6 +1698,7 @@ static INT LISTVIEW_CreateHeader(LISTVIEW_INFO *infoPtr)
+     infoPtr->hwndHeader = CreateWindowW(WC_HEADERW, NULL, dFlags,
+       0, 0, 0, 0, infoPtr->hwndSelf, NULL, hInst, NULL);
+     if (!infoPtr->hwndHeader) return -1;
++    HEADER_SetReorderFlag(infoPtr->hwndHeader, &infoPtr->colRectsDirty);
+ 
+     /* set header unicode format */
+     SendMessageW(infoPtr->hwndHeader, HDM_SETUNICODEFORMAT, TRUE, 0);
+@@ -10312,6 +10313,53 @@ static LRESULT LISTVIEW_TrackMouse(const LISTVIEW_INFO *infoPtr, POINT pt)
+ }
+ 
+ 
++/* Waits, as native does, until the left button is released or the mouse is dragged.
++ * Returns TRUE if it was released: its message is taken from the queue, and the caller
++ * handles it. Otherwise the messages that follow are handled as they come. */
++static BOOL LISTVIEW_WaitForClick(HWND hwnd, POINT *pt)
++{
++    MSG msg;
++    RECT r;
++
++    /* a message sent by a program: there may be no release to wait for */
++    if (!(GetKeyState(VK_LBUTTON) & 0x8000)) return FALSE;
++
++    SetRect(&r, pt->x, pt->y, pt->x, pt->y);
++    InflateRect(&r, GetSystemMetrics(SM_CXDRAG), GetSystemMetrics(SM_CYDRAG));
++
++    SetCapture(hwnd);
++    while (GetCapture() == hwnd)
++    {
++        BOOL ret = GetMessageW(&msg, 0, 0, 0);
++
++        if (!ret) PostQuitMessage(msg.wParam);
++        if (ret <= 0) break;
++
++        if (msg.hwnd == hwnd && (msg.message == WM_MOUSEMOVE || msg.message == WM_LBUTTONUP))
++        {
++            POINT pos = { (short)LOWORD(msg.lParam), (short)HIWORD(msg.lParam) };
++
++            if (msg.message == WM_LBUTTONUP)
++            {
++                ReleaseCapture();
++                *pt = pos;
++                return IsWindow(hwnd);
++            }
++            if (PtInRect(&r, pos)) continue;
++
++            ReleaseCapture();
++            PostMessageW(hwnd, msg.message, msg.wParam, msg.lParam);
++            return FALSE;
++        }
++        TranslateMessage(&msg);
++        DispatchMessageW(&msg);
++    }
++    if (GetCapture() == hwnd) ReleaseCapture();
++    return FALSE;
++}
++
++static LRESULT LISTVIEW_LButtonUp(LISTVIEW_INFO *infoPtr, WORD wKey, INT x, INT y);
++
+ /***
+  * DESCRIPTION:
+  * Processes mouse down messages (left mouse button).
+@@ -10327,6 +10375,7 @@ static LRESULT LISTVIEW_TrackMouse(const LISTVIEW_INFO *infoPtr, POINT pt)
+ static LRESULT LISTVIEW_LButtonDown(LISTVIEW_INFO *infoPtr, WORD wKey, INT x, INT y)
+ {
+   LVHITTESTINFO lvHitTestInfo;
++  HWND hwnd = infoPtr->hwndSelf;
+   POINT pt = { x, y };
+   INT nItem;
+ 
+@@ -10418,7 +10467,12 @@ static LRESULT LISTVIEW_LButtonDown(LISTVIEW_INFO *infoPtr, WORD wKey, INT x, IN
+         LISTVIEW_DeselectAll(infoPtr);
+     ReleaseCapture();
+   }
+-  
++
++  /* Native sends NM_CLICK before WM_LBUTTONDOWN returns. .NET's ListView relies on it:
++     it doesn't pass WM_LBUTTONUP on, and raises MouseClick from NM_CLICK. */
++  if (IsWindow(hwnd) && LISTVIEW_WaitForClick(hwnd, &pt))
++      return LISTVIEW_LButtonUp(infoPtr, wKey & ~MK_LBUTTON, pt.x, pt.y);
++
+   return 0;
+ }
+ 
+diff --git a/dlls/comctl32/tests/listview.c b/dlls/comctl32/tests/listview.c
+index ca1c60a..7d9693d 100644
+--- a/dlls/comctl32/tests/listview.c
++++ b/dlls/comctl32/tests/listview.c
+@@ -4597,6 +4597,7 @@ static void test_getitemposition(void)
+ 
+ static void test_getitemrect(void)
+ {
++    HWND header;
+     HWND hwnd;
+     HIMAGELIST himl, himl_ret;
+     HBITMAP hbm;
+@@ -4708,6 +4709,23 @@ static void test_getitemrect(void)
+     expect(102, rect.left);
+ 
+     /* back to initial order */
++    /* the same when the order is set on the header itself */
++    header = (HWND)SendMessageA(hwnd, LVM_GETHEADER, 0, 0);
++    order[0] = 0; order[1] = 1;
++    r = SendMessageA(header, HDM_SETORDERARRAY, 2, (LPARAM)order);
++    expect(TRUE, r);
++    SetRect(&rect, LVIR_SELECTBOUNDS, -1, -1, -1);
++    r = SendMessageA(hwnd, LVM_GETITEMRECT, 0, (LPARAM)&rect);
++    expect(TRUE, r);
++    expect(2, rect.left);
++    order[0] = 1; order[1] = 0;
++    r = SendMessageA(header, HDM_SETORDERARRAY, 2, (LPARAM)order);
++    expect(TRUE, r);
++    SetRect(&rect, LVIR_SELECTBOUNDS, -1, -1, -1);
++    r = SendMessageA(hwnd, LVM_GETITEMRECT, 0, (LPARAM)&rect);
++    expect(TRUE, r);
++    expect(102, rect.left);
++
+     order[0] = 0; order[1] = 1;
+     r = SendMessageA(hwnd, LVM_SETCOLUMNORDERARRAY, 2, (LPARAM)&order);
+     expect(TRUE, r);
