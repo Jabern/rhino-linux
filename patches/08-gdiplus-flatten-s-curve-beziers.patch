@@ -20,8 +20,8 @@ index 9a88438b..a7e90277 100644
 +         * middle point can lie on the chord although the curve does not, so the
 +         * middle point alone is not a valid flatness measure: also require the
 +         * control points to be within tolerance before accepting the segment. */
-+        area_ctrl2 = (pt.Y - pt_st.Y)*x2 + (pt_st.X - pt.X)*y2 + (pt_st.Y*pt.X - pt_st.X*pt.Y);
-+        area_ctrl3 = (pt.Y - pt_st.Y)*x3 + (pt_st.X - pt.X)*y3 + (pt_st.Y*pt.X - pt_st.X*pt.Y);
++        area_ctrl2 = (pt.Y - pt_st.Y)*(x2 - pt_st.X) - (pt.X - pt_st.X)*(y2 - pt_st.Y);
++        area_ctrl3 = (pt.Y - pt_st.Y)*(x3 - pt_st.X) - (pt.X - pt_st.X)*(y3 - pt_st.Y);
 +        if(fabs(area_triangle) <= flatness * distance_start_end &&
 +           !(area_ctrl2 * area_ctrl3 < 0.0 &&
 +             fmaxf(fabsf(area_ctrl2), fabsf(area_ctrl3)) > flatness * distance_start_end)){

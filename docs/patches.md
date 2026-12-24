@@ -97,7 +97,7 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 - **Subsystem**: `dlls/gdiplus/graphicspath.c`
 - **Reported by**: [eqeka](https://github.com/eqeka), who found that Grasshopper wires were drawn straight.
 - **Problem**: Grasshopper draws every wire as a single cubic Bezier (`GraphicsPath.AddBezier`) stroked with a wide pen, which GDI+ flattens into line segments first. Wine's `flatten_bezier` judged flatness only by the distance of the curve's middle point from the chord. For a point-symmetric S-curve, which is what Grasshopper's wires are, that middle point lies on the chord, so the whole curve was drawn as one straight line. Upstream Wine (11.18, 11.19 and master) behaves the same way.
-- **Solution**: when the two control points lie on opposite sides of the chord, the segment is only accepted once both control points are also within tolerance, so S-curves are subdivided until each half is C-shaped. C-shaped curves (arcs, ellipses, rounded rectangles) flatten exactly as before.
+- **Solution**: when the two control points lie on opposite sides of the chord, the segment is only accepted once both control points are also within tolerance, so S-curves are subdivided until each half is C-shaped. C-shaped curves (arcs, ellipses, rounded rectangles) flatten exactly as before. The control points are measured relative to the segment's start, like the middle point: with absolute coordinates, rounding made the check miss shallow S-curves about 100,000 units from the origin.
 
 ### Patch 09: HTML Dialogs for RhinoScript's HtmlBox
 - **Subsystem**: `dlls/mshtml/htmldlg.c` (new), `dlls/mshtml/htmlwindow.c`, `dlls/mshtml/oleobj.c`, `dlls/ieframe/events.c`
