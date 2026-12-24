@@ -178,6 +178,14 @@ def rhino_folders(prefix, versions):
             if os.path.isdir(os.path.join(prefix, "drive_c/Program Files", name))]
 
 
+def forget_prefix(version):
+    """After uninstalling from a prefix that isn't ours: installed again, the version gets its own."""
+    write_config(f"RHINO_PREFIX_{version}", "")
+    legacy = legacy_prefix()
+    if not own_prefix(legacy) and not any(find_rhino_dir(legacy, v) for v in RHINO_VERSIONS):
+        write_config("RHINO_PREFIX", "")
+
+
 def shaders_pending(versions):
     """Versions whose shaders weren't compiled ahead (rhino-linux --prepare leaves
     rhino-linux-warmup.done) but that have run once, so they are signed in: Rhino
@@ -1517,10 +1525,12 @@ class Window(Adw.ApplicationWindow):
         elif any(prefix_for(v) == prefix_for(version) for v in RHINO_VERSIONS if v != version and v in installed_versions()):
             prefixes = set()  # an old shared prefix also holds another version: keep it
         targets = sorted(p for p in prefixes if own_prefix(p) and os.path.isdir(os.path.join(p, "drive_c")))
+        folders = []
         for p in sorted(p for p in prefixes if not own_prefix(p)):
-            targets += rhino_folders(p, [version] if version else RHINO_VERSIONS)
+            # Rhino's folder only, wherever the prefix is: safe_targets is for whole folders
+            folders += rhino_folders(p, [v for v in ([version] if version else RHINO_VERSIONS) if prefix_for(v) == p])
         if version:
-            return self.safe_targets(targets + menu_files(version) if targets else [])
+            return folders + self.safe_targets(targets + menu_files(version) if targets or folders else [])
         runtime = os.path.dirname(os.path.dirname(wine_path()))
         if os.path.exists(os.path.join(runtime, ".rhino-linux-runtime")) or os.path.basename(runtime) == "wine-rhino":
             targets.append(runtime)
@@ -1537,7 +1547,7 @@ class Window(Adw.ApplicationWindow):
             targets += [os.path.join(apps, n) for n in ("rhino-linux.desktop", "rhino-9.desktop", "io.github.jabern.RhinoOnLinux.desktop")]
             targets += [os.path.join(data, "mime/packages/io.github.jabern.RhinoOnLinux.xml"),
                         os.path.join(data, "icons/hicolor/256x256/apps/rhino9.png")]
-        return self.safe_targets(targets)
+        return folders + self.safe_targets(targets)
 
     @staticmethod
     def safe_targets(targets):
@@ -1596,8 +1606,12 @@ class Window(Adw.ApplicationWindow):
                 return
 
             def removed(_result, error):
-                if version and others:
-                    write_config(f"RHINO_PREFIX_{version}", "")   # installed again, it gets its own
+                if version and error is None:
+                    left = [t for t in targets if os.path.isdir(t)]
+                    if left:
+                        error = "Could not remove " + ", ".join(left)
+                    elif others:
+                        forget_prefix(version)
                 self.show_start()
                 if error is None:
                     self.toast(f"{what} was uninstalled")

@@ -61,7 +61,7 @@ index 2543e0a..410851a 100644
  HEADER_Register (void)
  {
 diff --git a/dlls/comctl32/listview.c b/dlls/comctl32/listview.c
-index fc27599..db4f665 100644
+index fc27599..dcce208 100644
 --- a/dlls/comctl32/listview.c
 +++ b/dlls/comctl32/listview.c
 @@ -1698,6 +1698,7 @@ static INT LISTVIEW_CreateHeader(LISTVIEW_INFO *infoPtr)
@@ -72,7 +72,7 @@ index fc27599..db4f665 100644
  
      /* set header unicode format */
      SendMessageW(infoPtr->hwndHeader, HDM_SETUNICODEFORMAT, TRUE, 0);
-@@ -10312,6 +10313,64 @@ static LRESULT LISTVIEW_TrackMouse(const LISTVIEW_INFO *infoPtr, POINT pt)
+@@ -10312,6 +10313,69 @@ static LRESULT LISTVIEW_TrackMouse(const LISTVIEW_INFO *infoPtr, POINT pt)
  }
  
  
@@ -81,6 +81,7 @@ index fc27599..db4f665 100644
 + * handles it. Otherwise the messages that follow are handled as they come. */
 +static BOOL LISTVIEW_WaitForClick(HWND hwnd, POINT *pt)
 +{
++    DWORD checked = GetTickCount();
 +    BOOL released = FALSE;
 +    MSG msg;
 +    RECT r;
@@ -99,8 +100,12 @@ index fc27599..db4f665 100644
 +            /* The release can go to a window of another thread that came to the
 +             * foreground. Look for a message once more before giving up on it. */
 +            if (released) break;
-+            if (MsgWaitForMultipleObjects(0, NULL, FALSE, 100, QS_ALLINPUT) == WAIT_TIMEOUT)
++            if (GetTickCount() - checked >= 100)
++            {
++                checked = GetTickCount();
 +                released = !(GetAsyncKeyState(VK_LBUTTON) & 0x8000);
++            }
++            if (!released) MsgWaitForMultipleObjects(0, NULL, FALSE, 100, QS_ALLINPUT);
 +            continue;
 +        }
 +        if (msg.message == WM_QUIT)
@@ -137,7 +142,7 @@ index fc27599..db4f665 100644
  /***
   * DESCRIPTION:
   * Processes mouse down messages (left mouse button).
-@@ -10327,6 +10386,7 @@ static LRESULT LISTVIEW_TrackMouse(const LISTVIEW_INFO *infoPtr, POINT pt)
+@@ -10327,6 +10391,7 @@ static LRESULT LISTVIEW_TrackMouse(const LISTVIEW_INFO *infoPtr, POINT pt)
  static LRESULT LISTVIEW_LButtonDown(LISTVIEW_INFO *infoPtr, WORD wKey, INT x, INT y)
  {
    LVHITTESTINFO lvHitTestInfo;
@@ -145,7 +150,7 @@ index fc27599..db4f665 100644
    POINT pt = { x, y };
    INT nItem;
  
-@@ -10418,7 +10478,12 @@ static LRESULT LISTVIEW_LButtonDown(LISTVIEW_INFO *infoPtr, WORD wKey, INT x, IN
+@@ -10418,7 +10483,12 @@ static LRESULT LISTVIEW_LButtonDown(LISTVIEW_INFO *infoPtr, WORD wKey, INT x, IN
          LISTVIEW_DeselectAll(infoPtr);
      ReleaseCapture();
    }
@@ -159,7 +164,7 @@ index fc27599..db4f665 100644
    return 0;
  }
  
-@@ -10535,6 +10600,9 @@ static LRESULT LISTVIEW_NCDestroy(LISTVIEW_INFO *infoPtr)
+@@ -10535,6 +10605,9 @@ static LRESULT LISTVIEW_NCDestroy(LISTVIEW_INFO *infoPtr)
    if (infoPtr->clrBk != CLR_NONE) DeleteObject(infoPtr->hBkBrush);
    if (infoPtr->hBkBitmap) DeleteObject(infoPtr->hBkBitmap);
  

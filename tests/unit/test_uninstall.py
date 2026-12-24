@@ -54,6 +54,29 @@ class Uninstall(unittest.TestCase):
         self.assertIn(self.other + "/drive_c/Program Files/Rhino 8", targets)
         self.assertIn(HOME + "/.wine-rhino9", targets)
 
+    def test_other_rhinos_there_stay(self):
+        app.write_config("RHINO_PREFIX_8", "")
+        rhino(HOME + "/.wine-rhino8", "Rhino 8")
+        targets = self.targets()
+        self.assertIn(HOME + "/.wine-rhino8", targets)
+        self.assertNotIn(self.other + "/drive_c/Program Files/Rhino 8", targets)
+
+    def test_prefix_outside_home(self):
+        with tempfile.TemporaryDirectory() as out:
+            rhino(out + "/wine", "Rhino 7")
+            app.write_config("RHINO_PREFIX_7", out + "/wine")
+            targets = self.targets("7")
+            self.assertEqual([t for t in targets if t.startswith(out)], [out + "/wine/drive_c/Program Files/Rhino 7"])
+            app.Window.remove_targets(targets)
+            self.assertTrue(os.path.isdir(out + "/wine/drive_c"))
+            app.forget_prefix("7")
+            self.assertEqual(app.prefix_for("7"), HOME + "/.wine-rhino7")
+
+    def test_forget_legacy_key(self):
+        app.write_config("RHINO_PREFIX", HOME + "/elsewhere"); app.write_config("RHINO_PREFIX_8", "")
+        app.forget_prefix("7")
+        self.assertEqual(app.legacy_prefix(), HOME + "/.wine-rhino")
+
     def test_own_prefix_goes_whole(self):
         self.assertIn(HOME + "/.wine-rhino9", self.targets("9"))
 
