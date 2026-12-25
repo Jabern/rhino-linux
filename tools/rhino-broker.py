@@ -104,7 +104,7 @@ def run(prefix, argv):
     try:
         sock.connect(sock_path)
     except OSError:
-        return NO_BROKER
+        return None  # no broker; CMD itself may exit with NO_BROKER's number
     request = {"argv": argv, "cwd": os.getcwd(), "env": dict(os.environ),
                # a step the app can cancel (--prepare): it ends when this caller goes away
                "cancel_with_caller": os.environ.get("RHINO_BROKER_CANCEL") == "1"}
@@ -200,6 +200,7 @@ def alive(pid):
 
 def serve(prefix, server, lock_fd, ready_fd, owner=None):
     children = set()
+    sock_path, _ = paths(prefix)
     os.write(ready_fd, b"1")
     os.close(ready_fd)
     started = time.monotonic()
@@ -215,8 +216,11 @@ def serve(prefix, server, lock_fd, ready_fd, owner=None):
             # precompiling) before any Wine process runs
             if owner and alive(owner):
                 continue
-            if not children and not wineserver_running(prefix):
-                sock_path, _ = paths(prefix)
+            try:
+                running = wineserver_running(prefix)
+            except OSError:  # the prefix was deleted
+                running = False
+            if not children and not running:
                 try:
                     os.unlink(sock_path)
                 except OSError:
@@ -260,9 +264,9 @@ def claim(prefix, owner=None):
 
 def join(prefix, argv):
     code = run(prefix, argv)
-    if code == NO_BROKER and claim(prefix) == OTHER_OWNER:  # another instance just took it
+    if code is None and claim(prefix) == OTHER_OWNER:  # another instance just took it
         code = run(prefix, argv)
-    if code == NO_BROKER:
+    if code is None:
         os.execvp(argv[0], argv)
     return code
 
@@ -285,7 +289,8 @@ def main():
         owner = int(sys.argv[3]) if len(sys.argv) >= 4 and sys.argv[3].isdigit() else None
         return claim(sys.argv[2], owner)
     if len(sys.argv) >= 5 and sys.argv[1] == "run" and sys.argv[3] == "--":
-        return run(sys.argv[2], sys.argv[4:])
+        code = run(sys.argv[2], sys.argv[4:])
+        return NO_BROKER if code is None else code
     sys.stderr.write(__doc__)
     return 2
 

@@ -31,6 +31,9 @@ with tempfile.TemporaryDirectory() as prefix:
         check("no broker: leaves one for later launches", sock.exists())
         r = broker("join", prefix, "--", *SHOW, MARK="b")
         check("broker: runs there, with its exit code", (r.stdout, r.returncode) == ("1 b\n", 7))
+        log = Path(prefix, "log")
+        r = broker("join", prefix, "--", "sh", "-c", 'echo x >> "$1"; exit 3', "sh", str(log))
+        check("a command that exits with 3 runs once", (log.read_text(), r.returncode) == ("x\n", 3))
         r = broker("run", prefix, "--", *SHOW, MARK="c")
         check("a later launch finds the broker", (r.stdout, r.returncode) == ("1 c\n", 7))
     finally:

@@ -333,8 +333,8 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 - **Subsystem**: `dlls/uxtheme/property.c`
 - **Reported by**: ThomasAn, [McNeel forum](https://discourse.mcneel.com/t/rhino-on-linux/8820/1112)
 - **Problem**: Rhino 7's toolbar tooltips were black boxes with black text; only the mouse icons showed. A trace shows Rhino asking the theme for the "Tooltip" class's `TMT_GLOWCOLOR` (part 1, state 1), which Wine's theme doesn't define, and then filling the tooltip with RGB(0,0,0). Changing the tooltip colors in winecfg only changed the text.
-- **Fix**: when the theme has no such color, `GetThemeColor` returns the system's tooltip background (`COLOR_INFOBK`), so the box follows the color chosen in winecfg and the light or dark colors of the prefix. Other classes and colors still fail as before.
-- **Checked**: Rhino 7.38 on a hidden screen: black before, black text on white after. Not checked: which color Windows' own theme has there.
+- **Fix**: when the theme has no such color, `GetThemeColor` returns the system's tooltip background (`COLOR_INFOBK`), the color that belongs with the text color. Other classes and colors still fail as before.
+- **Checked**: Rhino 7.38 on a hidden screen: black before, black text on white after. Not checked: which color Windows' own theme has there, dark colors, Rhino 8 and 9.
 
 ## Replaced in Wine 12.0-rc1
 
