@@ -1,0 +1,30 @@
+From: Jabern <Jabern@users.noreply.github.com>
+Subject: [PATCH] uxtheme: Give the Tooltip class a glow color
+
+Rhino 7 fills its tooltips with the TMT_GLOWCOLOR of the "Tooltip" theme class and
+doesn't check whether there is one. Wine's theme has none, so they were black, with
+black text. Return the tooltip background color of the system, which goes with the
+text color.
+---
+diff --git a/dlls/uxtheme/property.c b/dlls/uxtheme/property.c
+--- a/dlls/uxtheme/property.c
++++ b/dlls/uxtheme/property.c
+@@ -64,7 +64,18 @@
+         return E_HANDLE;
+ 
+     if(!(tp = MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_COLOR, iPropId)))
++    {
++        PTHEME_CLASS class = hTheme;
++
++        /* Applications fill tooltips with it. Our theme has none: the color that goes with
++         * COLOR_INFOTEXT, which they write in */
++        if (iPropId == TMT_GLOWCOLOR && !lstrcmpiW(class->szClassName, L"Tooltip"))
++        {
++            *pColor = GetSysColor(COLOR_INFOBK);
++            return S_OK;
++        }
+         return E_PROP_ID_UNSUPPORTED;
++    }
+     return MSSTYLES_GetPropertyColor(tp, pColor);
+ }
+ 

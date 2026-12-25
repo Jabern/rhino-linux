@@ -1,6 +1,6 @@
 # Wine Patches Reference
 
-This repository keeps 41 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
+This repository keeps 42 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
 
 Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they follow up, and removed eight patches that had no effect for Rhino or worked against Windows' behavior: see [Removed in 1.5.11](#removed-in-1511) and [Old numbers](#old-numbers).
 
@@ -51,6 +51,7 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 | 40 | [`40-opengl32-color-index-bitmap-formats`](../patches/40-opengl32-color-index-bitmap-formats.patch) | `opengl32` | VisualARQ's Hidden display mode prints as vector |
 | 41 | [`41-winex11-other-processes-frames-after-restore`](../patches/41-winex11-other-processes-frames-after-restore.patch) | `winex11.drv`, `win32u` | Edge's pages don't stay black after a window is minimized and restored |
 | 42 | [`42-comctl32-listview-clicks-header-order`](../patches/42-comctl32-listview-clicks-header-order.patch) | `comctl32` | Rhino 7's toolbar check boxes can be clicked, and its layer popup isn't garbled |
+| 43 | [`43-uxtheme-tooltip-fill-color`](../patches/43-uxtheme-tooltip-fill-color.patch) | `uxtheme` | Rhino 7's tooltips aren't black |
 
 ---
 
@@ -327,6 +328,13 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 - **Problem**: two faults in Rhino 7. In Options > Toolbars a click on a check box only selected the row: Rhino toggles it in WinForms' `MouseClick`, which `ListView` raises from `NM_CLICK`. WinForms doesn't pass `WM_LBUTTONUP` on to the control, and Wine sent `NM_CLICK` only from there. In the status bar's layer popup the layer's name was drawn over the colour, visibility and lock columns: Rhino sets the column order with `HDM_SETORDERARRAY` on the header itself, which sends no notification, and the list view went on using the column rectangles of the old order.
 - **Fix**: `WM_LBUTTONDOWN` waits, as on Windows, until the button is released or the mouse is dragged. When released, the list view does what it did for `WM_LBUTTONUP`, `NM_CLICK` included, before `WM_LBUTTONDOWN` returns; when dragged, the messages are handled as before. The window procedure then doesn't get that `WM_LBUTTONUP`. The wait also ends when the button was released over another program's window. A `WM_LBUTTONDOWN` that a program sends while the button isn't pressed doesn't wait. The header sets a flag in the list view that owns it when its order is set.
 - **Checked**: in Rhino 7.38, both on a hidden screen before and after. A test program with real mouse events (click, hold, fast click, empty area, double-click, drag, marquee, right-click; three styles of report view) gives the same notifications and selection as before, except that `NM_CLICK` comes inside `WM_LBUTTONDOWN`. Wine's listview, header and treeview tests pass, with a new one for the header's order that fails without the patch. The order of the click messages was not compared on Windows: it follows from WinForms' code.
+
+### Patch 43: Tooltips With a Fill Color
+- **Subsystem**: `dlls/uxtheme/property.c`
+- **Reported by**: ThomasAn, [McNeel forum](https://discourse.mcneel.com/t/rhino-on-linux/8820/1112)
+- **Problem**: Rhino 7's toolbar tooltips were black boxes with black text; only the mouse icons showed. A trace shows Rhino asking the theme for the "Tooltip" class's `TMT_GLOWCOLOR` (part 1, state 1), which Wine's theme doesn't define, and then filling the tooltip with RGB(0,0,0). Changing the tooltip colors in winecfg only changed the text.
+- **Fix**: when the theme has no such color, `GetThemeColor` returns the system's tooltip background (`COLOR_INFOBK`), so the box follows the color chosen in winecfg and the light or dark colors of the prefix. Other classes and colors still fail as before.
+- **Checked**: Rhino 7.38 on a hidden screen: black before, black text on white after. Not checked: which color Windows' own theme has there.
 
 ## Replaced in Wine 12.0-rc1
 

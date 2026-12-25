@@ -49,6 +49,7 @@ This directory contains 41 topic patches for Wine 12.0-rc1 that make **McNeel Rh
 | **40** | `40-opengl32-color-index-bitmap-formats.patch` | `opengl32` | `ChoosePixelFormat` offers an RGBA format when a program asks for a color index one to draw on a bitmap, which Windows has and Linux drivers don't. VisualARQ draws the model's depth that way to find hidden lines: vector prints and PDFs of its Hidden display mode were blank ([issue #17](https://github.com/Jabern/rhino-linux/issues/17)). |
 | **41** | `41-winex11-other-processes-frames-after-restore.patch` | `winex11.drv`, `win32u` | Pages of Microsoft's Edge WebView2 don't stay black after a program minimizes and restores their window: the browser's windows show their last frames again once the X window is mapped, and a frame that came while minimized isn't lost. |
 | **42** | `42-comctl32-listview-clicks-header-order.patch` | `comctl32` | Rhino 7: the check boxes of the Toolbars options page can be clicked (list views send `NM_CLICK` before `WM_LBUTTONDOWN` returns, which .NET's `ListView` relies on), and the status bar's layer popup draws its columns in the right places (list views notice a new column order set on their header). |
+| **43** | `43-uxtheme-tooltip-fill-color.patch` | `uxtheme` | Rhino 7: toolbar tooltips are readable instead of black on black. Rhino fills them with a theme color that Wine's theme doesn't have; it now gets the system's tooltip background. |
 
 ---
 
