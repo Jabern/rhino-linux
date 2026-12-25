@@ -160,7 +160,7 @@ def start_screen(out):
                     '<listen>unix:tmpdir=/tmp</listen><auth>EXTERNAL</auth><policy context="default"><allow send_destination="*" eavesdrop="true"/>'
                     '<allow eavesdrop="true"/><allow own="*"/></policy></busconfig>\n')
     proc = subprocess.Popen(["dbus-run-session", "--config-file=" + str(conf), "--", "mutter", "--wayland", "--headless",
-                             "--virtual-monitor", "1920x1080", "--wayland-display", "wv2test-wl",
+                             "--virtual-monitor", "1920x1080", "--wayland-display", "wv2test-wl-%d" % os.getpid(),
                              "--", str(inner), str(envfile)],
                             env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     for _ in range(60):
