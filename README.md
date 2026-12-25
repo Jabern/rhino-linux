@@ -60,7 +60,7 @@ cd rhino-linux
 ./install.sh --installer ~/Downloads/rhino_en-us_8.xx.exe
 ```
 
-`install.sh` downloads our pre-built Wine runtime (about 55 MB) from GitHub
+`install.sh` downloads our pre-built Wine runtime (about 170 MB) from GitHub
 Releases, so nothing is compiled. Add `--deps` to have it install the system
 packages it needs (Vulkan, cabextract, …) with your package manager.
 

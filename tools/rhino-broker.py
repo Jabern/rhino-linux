@@ -10,7 +10,7 @@ a broker next to it; later launchers, in other instances (a second Rhino, a
 broker runs it in its own instance and passes its output and exit code back.
 
   rhino-broker.py run PREFIX -- CMD [ARG...]
-      Run CMD in the broker's instance. Exits with CMD's exit code, or 3 when
+      Run CMD in the broker's instance. Exits with CMD's exit code (1 if it is 3), or 3 when
       no broker runs for PREFIX.
   rhino-broker.py claim PREFIX [LAUNCHER_PID]
       Start the broker for PREFIX in this instance. Exits 0 once it listens,
@@ -263,12 +263,14 @@ def claim(prefix, owner=None):
 
 
 def join(prefix, argv):
-    code = run(prefix, argv)
-    if code is None and claim(prefix) == OTHER_OWNER:  # another instance just took it
+    for _ in range(30):
         code = run(prefix, argv)
-    if code is None:
-        os.execvp(argv[0], argv)
-    return code
+        if code is not None:
+            return code
+        if claim(prefix) != OTHER_OWNER:
+            break
+        time.sleep(0.1)  # another instance's broker is just starting or ending
+    os.execvp(argv[0], argv)
 
 
 def main():
@@ -290,7 +292,9 @@ def main():
         return claim(sys.argv[2], owner)
     if len(sys.argv) >= 5 and sys.argv[1] == "run" and sys.argv[3] == "--":
         code = run(sys.argv[2], sys.argv[4:])
-        return NO_BROKER if code is None else code
+        if code is None:
+            return NO_BROKER
+        return 1 if code == NO_BROKER else code  # the launcher would start Rhino again
     sys.stderr.write(__doc__)
     return 2
 

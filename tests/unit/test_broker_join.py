@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """rhino-broker.py join: runs the command here without a broker and leaves a broker for
 later launches, and runs it in the broker's instance when there is one. Needs no Wine."""
-import os, subprocess, sys, tempfile
+import fcntl, os, subprocess, sys, tempfile, time
 from pathlib import Path
 
 BROKER = Path(__file__).resolve().parents[2] / "tools" / "rhino-broker.py"
@@ -36,6 +36,20 @@ with tempfile.TemporaryDirectory() as prefix:
         check("a command that exits with 3 runs once", (log.read_text(), r.returncode) == ("x\n", 3))
         r = broker("run", prefix, "--", *SHOW, MARK="c")
         check("a later launch finds the broker", (r.stdout, r.returncode) == ("1 c\n", 7))
+        r = broker("run", prefix, "--", "sh", "-c", "exit 3")
+        check("run: a command's 3 isn't the status for no broker", r.returncode == 1)
+        subprocess.run(["pkill", "-f", "rhino-broker.py join " + prefix])
+        sock.unlink(missing_ok=True)
+        r = broker("run", prefix, "--", *SHOW)
+        check("run: status 3 without a broker", (r.stdout, r.returncode) == ("", 3))
+        # another instance holds the lock and doesn't listen yet
+        with open(sock.with_suffix(".lock"), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            p = subprocess.Popen([sys.executable, str(BROKER), "join", prefix, "--", *SHOW],
+                                 stdout=subprocess.PIPE, text=True)
+            time.sleep(1)
+            check("join waits for a broker that is just starting", p.poll() is None)
+        check("join goes on when that one ended", p.communicate(timeout=30)[0].startswith("here"))
     finally:
         subprocess.run(["pkill", "-f", "rhino-broker.py join " + prefix])
         sock.unlink(missing_ok=True)
