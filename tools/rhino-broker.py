@@ -15,6 +15,9 @@ broker runs it in its own instance and passes its output and exit code back.
   rhino-broker.py claim PREFIX [LAUNCHER_PID]
       Start the broker for PREFIX in this instance. Exits 0 once it listens,
       or 4 when another instance has one.
+  rhino-broker.py join PREFIX -- CMD [ARG...]
+      Run CMD where PREFIX's wineserver runs: in the broker's instance, or, when
+      there is no broker, here, with a new broker for later launches.
 """
 
 import fcntl
@@ -255,7 +258,23 @@ def claim(prefix, owner=None):
     serve(prefix, server, lock_fd, ready_w, owner)
 
 
+def join(prefix, argv):
+    code = run(prefix, argv)
+    if code == NO_BROKER and claim(prefix) == OTHER_OWNER:  # another instance just took it
+        code = run(prefix, argv)
+    if code == NO_BROKER:
+        os.execvp(argv[0], argv)
+    return code
+
+
 def main():
+    if len(sys.argv) >= 5 and sys.argv[1] == "join" and sys.argv[3] == "--":
+        try:
+            broker_dir()
+        except OSError as e:
+            sys.stderr.write("rhino-broker: %s\n" % e)
+            os.execvp(sys.argv[4], sys.argv[4:])
+        return join(sys.argv[2], sys.argv[4:])
     if len(sys.argv) >= 3 and sys.argv[1] in ("claim", "run"):
         try:
             broker_dir()

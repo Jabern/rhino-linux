@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""rhino-broker.py join: runs the command here without a broker and leaves a broker for
+later launches, and runs it in the broker's instance when there is one. Needs no Wine."""
+import os, subprocess, sys, tempfile
+from pathlib import Path
+
+BROKER = Path(__file__).resolve().parents[2] / "tools" / "rhino-broker.py"
+fail = 0
+
+
+def check(what, ok):
+    global fail
+    print(("PASS " if ok else "FAIL ") + what)
+    fail |= not ok
+
+
+def broker(*args, **env):
+    return subprocess.run([sys.executable, str(BROKER), *args], capture_output=True, text=True,
+                          timeout=30, env=dict(os.environ, **env))
+
+
+# $RHINO_BROKER_CHILD is set only in what a broker runs
+SHOW = ["sh", "-c", 'echo "${RHINO_BROKER_CHILD:-here} $MARK"; exit 7']
+with tempfile.TemporaryDirectory() as prefix:
+    st = os.stat(prefix)
+    sock = Path("/tmp/rhino-linux-%d/broker-%x-%x.sock" % (os.getuid(), st.st_dev, st.st_ino))
+    os.environ.pop("RHINO_BROKER_CHILD", None)
+    try:
+        r = broker("join", prefix, "--", *SHOW, MARK="a")
+        check("no broker: runs here, with its exit code", (r.stdout, r.returncode) == ("here a\n", 7))
+        check("no broker: leaves one for later launches", sock.exists())
+        r = broker("join", prefix, "--", *SHOW, MARK="b")
+        check("broker: runs there, with its exit code", (r.stdout, r.returncode) == ("1 b\n", 7))
+        r = broker("run", prefix, "--", *SHOW, MARK="c")
+        check("a later launch finds the broker", (r.stdout, r.returncode) == ("1 c\n", 7))
+    finally:
+        subprocess.run(["pkill", "-f", "rhino-broker.py join " + prefix])
+        sock.unlink(missing_ok=True)
+        sock.with_suffix(".lock").unlink(missing_ok=True)
+sys.exit(fail)

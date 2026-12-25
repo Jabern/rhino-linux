@@ -45,6 +45,10 @@ flatpak install --user ~/Downloads/RhinoOnLinux.flatpak
 flatpak install --user https://jabern.github.io/rhino-linux/rhino-on-linux.flatpakref
 ```
 
+**Linux Mint:** its Software Manager doesn't open `.flatpak` files, so use one of
+the two commands. If **Rhino on Linux** isn't in the menu afterwards, log out
+and back in, or start it with `flatpak run io.github.jabern.RhinoOnLinux`.
+
 The Flatpak brings everything it needs and works the same on every
 distribution, old or new.
 
@@ -269,7 +273,7 @@ Then pick the GPU under **Tools › Options › Rhino Render**, in **Device sett
 ## What the patches do
 
 Stock Wine crashes, shows blank panels or misplaces windows with Rhino. This
-project keeps 41 patches for Wine 12.0-rc1 (in [`patches/`](patches)), one per
+project keeps 42 patches for Wine 12.0-rc1 (in [`patches/`](patches)), one per
 feature they fix:
 
 - **Stability and speed**: `std::system_error`, a Vulkan

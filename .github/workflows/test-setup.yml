@@ -51,6 +51,7 @@ jobs:
           bash tests/unit/test_wine_env.sh
           bash tests/unit/test_update_notice.sh
           python3 tests/unit/test_uninstall.py
+          python3 tests/unit/test_broker_join.py
 
       - name: Install into a fresh home folder and check the result
         run: tests/setup-test.sh

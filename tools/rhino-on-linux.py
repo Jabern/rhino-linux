@@ -1685,8 +1685,13 @@ class Window(Adw.ApplicationWindow):
         return prefix_for(version)
 
     def wine_tool(self, tool):
-        env = dict(os.environ, WINEPREFIX=self.tool_prefix())
-        spawn([wine_path(), tool], env=env, start_new_session=True,
+        prefix = self.tool_prefix()
+        env = dict(os.environ, WINEPREFIX=prefix)
+        cmd = [wine_path(), tool]
+        if IN_FLATPAK and os.path.isdir(prefix):
+            # Rhino may run in another instance of the Flatpak, where Wine refuses programs of this one
+            cmd = [sys.executable, os.path.join(REPO_DIR, "tools", "rhino-broker.py"), "join", prefix, "--"] + cmd
+        spawn(cmd, env=env, start_new_session=True,
               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def on_terminal(self, *_):
