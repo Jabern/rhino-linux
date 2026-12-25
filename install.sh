@@ -374,6 +374,10 @@ download_prebuilt_wine() {
     local tarball="$cache_dir/${WINE_RELEASE_URL##*/}"
     local temp_tarball="$tarball.part.$$"
 
+    # before the download, so it isn't for nothing; again below, before the swap
+    if rhino_running_anywhere; then
+        return 2
+    fi
     mkdir -p "$cache_dir" "$WINE_INSTALL_DIR"
 
     # Verify existing cached archive if present

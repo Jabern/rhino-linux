@@ -112,9 +112,13 @@ def latest_release():
 
 def runtime_outdated():
     """The downloaded Wine runtime is not the one this version of the app comes with
-    (install.sh's WINE_RELEASE_SHA256); a runtime built here is never outdated."""
+    (install.sh's WINE_RELEASE_SHA256); a runtime built here is never outdated, nor is one
+    that isn't used because the user chose another Wine."""
+    runtime = os.path.join(DATA_HOME, "wine-rhino")
+    if os.path.realpath(os.environ.get("WINE") or wine_path()) != os.path.realpath(os.path.join(runtime, "bin/wine")):
+        return False
     try:
-        with open(os.path.join(DATA_HOME, "wine-rhino", ".rhino-linux-runtime")) as f:
+        with open(os.path.join(runtime, ".rhino-linux-runtime")) as f:
             stamp = f.read().strip()
         with open(os.path.join(REPO_DIR, "install.sh")) as f:
             m = re.search(r'^WINE_RELEASE_SHA256="([0-9a-f]+)"', f.read(), re.M)
@@ -1245,7 +1249,8 @@ class Window(Adw.ApplicationWindow):
         """Rhino is about to start on the Wine runtime of an older version of the app."""
         dialog = Adw.AlertDialog(heading="Finish updating first?",
                                  body="Rhino on Linux was updated, but its new Windows compatibility layer isn't "
-                                      "installed yet. Without it, Rhino doesn't get the latest fixes.")
+                                      "installed yet. Without it, Rhino doesn't get the latest fixes. "
+                                      "If a Rhino is open, close it before you update.")
         dialog.add_response("open", "Open anyway")
         dialog.add_response("update", "Update and open")
         dialog.set_response_appearance("update", Adw.ResponseAppearance.SUGGESTED)
