@@ -1,6 +1,6 @@
 # Wine Patches for Rhinoceros on Linux
 
-This directory contains 42 topic patches for Wine 12.0-rc1 that make **McNeel Rhinoceros** run on Linux under X11 / Xwayland: viewports, WebView2 panels, Cloud Zoo sign-in, menus and window management. Patches that fix the same feature are kept as one patch. [docs/patches.md](../docs/patches.md) explains each patch and records which patches upstream Wine has replaced.
+This directory contains 44 topic patches for Wine 12.0-rc1 that make **McNeel Rhinoceros** run on Linux under X11 / Xwayland: viewports, WebView2 panels, Cloud Zoo sign-in, menus and window management. Patches that fix the same feature are kept as one patch. [docs/patches.md](../docs/patches.md) explains each patch and records which patches upstream Wine has replaced.
 
 ---
 
@@ -50,6 +50,8 @@ This directory contains 42 topic patches for Wine 12.0-rc1 that make **McNeel Rh
 | **41** | `41-winex11-other-processes-frames-after-restore.patch` | `winex11.drv`, `win32u` | Pages of Microsoft's Edge WebView2 don't stay black after a program minimizes and restores their window: the browser's windows show their last frames again once the X window is mapped, and a frame that came while minimized isn't lost. |
 | **42** | `42-comctl32-listview-clicks-header-order.patch` | `comctl32` | Rhino 7: the check boxes of the Toolbars options page can be clicked (list views send `NM_CLICK` before `WM_LBUTTONDOWN` returns, which .NET's `ListView` relies on), and the status bar's layer popup draws its columns in the right places (list views notice a new column order set on their header). |
 | **43** | `43-uxtheme-tooltip-fill-color.patch` | `uxtheme` | Rhino 7: toolbar tooltips are readable instead of black on black. Rhino fills them with a theme color that Wine's theme doesn't have; it now gets the system's tooltip background. |
+| **45** | `45-comctl32-listview-subitem-clicks.patch` | `comctl32` | Rhino 7: the visibility, lock and color icons in the layer popup can be clicked. The hit test missed columns shown left of the list's first column. |
+| **46** | `46-dwrite-natural-text.patch` | `dwrite` | WPF text: letters no longer run together (outlines at quarter pixels instead of Tahoma's pixel letters), and windows that mix aliased and smooth text no longer crash Rhino. |
 
 ---
 

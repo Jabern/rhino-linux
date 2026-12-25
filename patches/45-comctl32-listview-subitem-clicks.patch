@@ -1,0 +1,57 @@
+From: Jabern <Jabern@users.noreply.github.com>
+Subject: [PATCH] comctl32/listview: Hit subitems left of the first column
+
+LISTVIEW_HitTest() measures the click from the first column, but the rectangles of a
+subitem from the left edge of the list. When the column order puts the first column
+somewhere else, clicks on the other columns hit nothing: the icons in Rhino 7's layer
+popup did nothing.
+---
+diff --git a/dlls/comctl32/listview.c b/dlls/comctl32/listview.c
+--- a/dlls/comctl32/listview.c
++++ b/dlls/comctl32/listview.c
+@@ -7628,7 +7628,7 @@ static INT LISTVIEW_HitTest(const LISTVIEW_INFO *infoPtr, LPLVHITTESTINFO lpht,
+ {
+     WCHAR szDispText[DISP_TEXT_SIZE] = { '\0' };
+     RECT rcBox, rcBounds, rcState, rcIcon, rcLabel, rcSearch;
+-    POINT Origin, Position, opt;
++    POINT Origin, Position, opt, item_pt;
+     BOOL is_fullrow;
+     LVITEMW lvItem;
+     ITERATOR i;
+@@ -7739,10 +7739,14 @@ static INT LISTVIEW_HitTest(const LISTVIEW_INFO *infoPtr, LPLVHITTESTINFO lpht,
+     else
+ 	opt.y = lpht->pt.y - Position.y - Origin.y;
+ 
++    item_pt = opt;
+     if (infoPtr->uView == LV_VIEW_DETAILS)
+     {
+ 	rcBounds = rcBox;
+ 	if (infoPtr->dwLvExStyle & LVS_EX_FULLROWSELECT)
++	    item_pt.x = opt.x = lpht->pt.x - Origin.x;
++	else if (lvItem.iSubItem)
++	    /* a subitem's rectangles are not relative to the first column's position */
+ 	    opt.x = lpht->pt.x - Origin.x;
+     }
+     else
+@@ -7781,7 +7785,7 @@ static INT LISTVIEW_HitTest(const LISTVIEW_INFO *infoPtr, LPLVHITTESTINFO lpht,
+             UnionRect(&rcBounds, &rcIcon, &rcLabel);
+             UnionRect(&rcBounds, &rcBounds, &rcState);
+         }
+-        if (!PtInRect(&rcBounds, opt)) iItem = -1;
++        if (!PtInRect(&rcBounds, item_pt)) iItem = -1;
+     }
+     return lpht->iItem = iItem;
+ }
+diff --git a/dlls/comctl32/tests/listview.c b/dlls/comctl32/tests/listview.c
+--- a/dlls/comctl32/tests/listview.c
++++ b/dlls/comctl32/tests/listview.c
+@@ -4725,6 +4725,9 @@ static void test_getitemrect(void)
+     r = SendMessageA(hwnd, LVM_GETITEMRECT, 0, (LPARAM)&rect);
+     expect(TRUE, r);
+     expect(102, rect.left);
++    /* a subitem left of the first column can be hit */
++    test_lvm_subitemhittest(hwnd, 10, rect.top + 1, 0, 1, LVHT_ONITEMLABEL, FALSE, FALSE, FALSE);
++    test_lvm_subitemhittest(hwnd, 110, rect.top + 1, 0, 0, LVHT_ONITEMLABEL, FALSE, FALSE, FALSE);
+ 
+     order[0] = 0; order[1] = 1;
+     r = SendMessageA(hwnd, LVM_SETCOLUMNORDERARRAY, 2, (LPARAM)&order);

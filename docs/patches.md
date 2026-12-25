@@ -1,6 +1,6 @@
 # Wine Patches Reference
 
-This repository keeps 42 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
+This repository keeps 44 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
 
 Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they follow up, and removed eight patches that had no effect for Rhino or worked against Windows' behavior: see [Removed in 1.5.11](#removed-in-1511) and [Old numbers](#old-numbers).
 
@@ -52,6 +52,8 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 | 41 | [`41-winex11-other-processes-frames-after-restore`](../patches/41-winex11-other-processes-frames-after-restore.patch) | `winex11.drv`, `win32u` | Edge's pages don't stay black after a window is minimized and restored |
 | 42 | [`42-comctl32-listview-clicks-header-order`](../patches/42-comctl32-listview-clicks-header-order.patch) | `comctl32` | Rhino 7's toolbar check boxes can be clicked, and its layer popup isn't garbled |
 | 43 | [`43-uxtheme-tooltip-fill-color`](../patches/43-uxtheme-tooltip-fill-color.patch) | `uxtheme` | Rhino 7's tooltips aren't black |
+| 45 | [`45-comctl32-listview-subitem-clicks`](../patches/45-comctl32-listview-subitem-clicks.patch) | `comctl32` | The icons in Rhino 7's layer popup can be clicked |
+| 46 | [`46-dwrite-natural-text`](../patches/46-dwrite-natural-text.patch) | `dwrite` | Letters in WPF panels don't run together, and mixed text modes don't crash Rhino |
 
 ---
 
@@ -335,6 +337,20 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 - **Problem**: Rhino 7's toolbar tooltips were black boxes with black text; only the mouse icons showed. A trace shows Rhino asking the theme for the "Tooltip" class's `TMT_GLOWCOLOR` (part 1, state 1), which Wine's theme doesn't define, and then filling the tooltip with RGB(0,0,0). Changing the tooltip colors in winecfg only changed the text.
 - **Fix**: when the theme has no such color, `GetThemeColor` returns the system's tooltip background (`COLOR_INFOBK`), the color that belongs with the text color. Other classes and colors still fail as before.
 - **Checked**: Rhino 7.38 on a hidden screen: black before, black text on white after. Not checked: which color Windows' own theme has there, dark colors, Rhino 8 and 9.
+
+### Patch 45: List Views: Clicks on Columns Left of the First
+- **Subsystem**: `dlls/comctl32/listview.c` (also built as `comctl32_v6`)
+- **Reported by**: ThomasAn, [McNeel forum](https://discourse.mcneel.com/t/rhino-on-linux/8820/1114)
+- **Problem**: in Rhino 7's layer popup the visibility, lock and color icons did nothing, only the layer names could be clicked. The popup shows the name, the list view's first column, to the right of the icons. The hit test measured the click from the first column, but compared it with rectangles measured from the left edge, and found no item.
+- **Fix**: for subitems the click is measured from the left edge too. Whether the click hits the item at all is still decided from the first column.
+- **Checked**: Rhino 7.38 on a hidden screen: before, the icons do nothing; after, the bulb and the lock switch and the color square opens the color dialog. Wine's listview, header and treeview tests pass; the new listview test fails without the patch. Not compared with Windows. Not fixed: in lists with full row select and reordered columns, a click on the first column's icon, label or check box is still reported as beside it, as in Wine.
+
+### Patch 46: Smooth Text in WPF Panels
+- **Subsystem**: `dlls/dwrite`
+- **Reported by**: ThomasAn, [McNeel forum](https://discourse.mcneel.com/t/rhino-on-linux/8820/1114)
+- **Problem**: two faults in how DirectWrite draws text. Letters ran together ("ou", "hn", "ti"): WPF's default text mode uses fractional letter widths, but Wine drew the pixel letters embedded in its Tahoma, cut off to whole pixels. And the glyph cache didn't tell aliased bitmaps from antialiased ones, which have another size: a WPF window with both kinds of text crashed Rhino 7.
+- **Fix**: glyphs are cached separately for aliased, antialiased and natural modes. The natural modes use the font's outlines (the embedded bitmap only for glyphs without an outline), placed at quarter pixels horizontally. The other modes look the same as before.
+- **Checked**: in Rhino 7.38, a script that draws WPF text in all modes crashed Rhino in 2 of 2 runs before, and in 0 of 6 after (3 of them before the quarter-pixel positions were added, 3 with the final patch). Labels drawn at 11 to 13 px no longer run together. Tabs and panel titles in Rhino 7 and 8 are drawn slightly softer; Rhino 9 looks the same. Wine's dwrite tests give the same results with and without the patch. Not checked: 32-bit programs, vertical subpixel positions (not done), small Asian fonts with embedded bitmaps, and the reporter's own Bella panel, whose labels already looked right here at a smaller size.
 
 ## Replaced in Wine 12.0-rc1
 
