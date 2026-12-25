@@ -860,6 +860,23 @@ if [ -n "$PREPARE" ]; then
 fi
 
 launcher="$(readlink -f "${BASH_SOURCE[0]}")"      # before the cd: it can be a relative path
+# The Flatpak was updated, but the Wine runtime it comes with isn't installed yet: say
+# so, since Rhino's own shortcut doesn't pass by the app, which offers the update.
+runtime_outdated() {
+    local stamp want
+    [ -n "${FLATPAK_ID:-}" ] && [ "${RHINO_UPDATE_NOTICE:-1}" != 0 ] || return 1
+    [ "$WINE_BIN" = "${XDG_DATA_HOME:-$HOME/.local/share}/wine-rhino/bin/wine" ] || return 1
+    stamp="$(cat "${WINE_BIN%/bin/wine}/.rhino-linux-runtime" 2>/dev/null)" || return 1
+    want="$(sed -n 's/^WINE_RELEASE_SHA256="\([0-9a-f]*\)".*/\1/p' "$1" 2>/dev/null)"
+    [ -n "$want" ] && [ "$stamp" != "$want" ] && [ "$stamp" != local-build ]
+}
+if runtime_outdated "$(dirname "$(readlink -f "$0")")/../install.sh"; then
+    echo "The new Wine runtime isn't installed yet: close Rhino, open the Rhino on Linux app and click Update." >&2
+    timeout 5 gdbus call --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop \
+        --method org.freedesktop.portal.Notification.AddNotification finish-updating \
+        "{'title': <'Finish updating Rhino on Linux'>, 'body': <'Rhino is running without the latest fixes. Close it, open the Rhino on Linux app and click Update.'>}" \
+        >/dev/null 2>&1 || true
+fi
 cd "$RHINO_DIR"
 # rhino-watch.py runs Rhino and opens a window if it crashed (restart, report);
 # RHINO_CRASH_WINDOW=0 starts Rhino without it.

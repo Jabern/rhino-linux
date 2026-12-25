@@ -1236,8 +1236,35 @@ class Window(Adw.ApplicationWindow):
         versions = installed_versions()
         if version not in RHINO_VERSIONS:
             version = versions[0] if versions else None
+        if runtime_outdated():
+            self.offer_runtime_update(version)
+        else:
+            self.open_rhino(version)
+
+    def offer_runtime_update(self, version):
+        """Rhino is about to start on the Wine runtime of an older version of the app."""
+        dialog = Adw.AlertDialog(heading="Finish updating first?",
+                                 body="Rhino on Linux was updated, but its new Windows compatibility layer isn't "
+                                      "installed yet. Without it, Rhino doesn't get the latest fixes.")
+        dialog.add_response("open", "Open anyway")
+        dialog.add_response("update", "Update and open")
+        dialog.set_response_appearance("update", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("update")
+        dialog.set_close_response("cancel")
+
+        def answered(_dlg, response):
+            if response == "update":
+                self.update_runtime(then=lambda: self.open_rhino(version))
+            elif response == "open":
+                self.open_rhino(version)
+        dialog.connect("response", answered)
+        dialog.present(self)
+
+    def open_rhino(self, version):
         try:
+            # RHINO_UPDATE_NOTICE=0: the user was just asked about an outdated runtime
             spawn([launcher()] + (["--version", version] if version else []), start_new_session=True,
+                  env=dict(os.environ, RHINO_UPDATE_NOTICE="0"),
                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self.toast(f"Opening {rhino_name(version) or 'Rhino'}…")
         except OSError as e:
@@ -1340,9 +1367,12 @@ class Window(Adw.ApplicationWindow):
         self.toast("Checking for updates…")
         in_thread(latest_release, checked)
 
-    def update_runtime(self):
-        self.run_script("Updating", [os.path.join(REPO_DIR, "install.sh"), "-y"],
-                        lambda ok, d: self.after_maintenance(ok, d, "Rhino on Linux is up to date"))
+    def update_runtime(self, then=None):
+        def done(ok, detail):
+            self.after_maintenance(ok, detail, "Rhino on Linux is up to date")
+            if ok and then:
+                then()
+        self.run_script("Updating", [os.path.join(REPO_DIR, "install.sh"), "-y"], done)
 
     def update_app(self, version, bundle, current):
         """Update the Flatpak in place through the Flatpak portal, from the repository

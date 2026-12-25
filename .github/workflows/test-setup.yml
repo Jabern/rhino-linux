@@ -49,6 +49,7 @@ jobs:
           python3 tests/unit/test_crash_report.py
           bash tests/unit/test_crash_watch.sh
           bash tests/unit/test_wine_env.sh
+          bash tests/unit/test_update_notice.sh
           python3 tests/unit/test_uninstall.py
 
       - name: Install into a fresh home folder and check the result
