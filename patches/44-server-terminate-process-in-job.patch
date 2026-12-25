@@ -1,0 +1,22 @@
+From: Jabern <Jabern@users.noreply.github.com>
+Subject: [PATCH] server: Don't crash when terminate_process ends its caller
+
+A process that ends closes its handles, and the last handle of a kill-on-close job
+ends the processes in that job. When the caller of terminate_process is one of them,
+the server used current after it was gone, and crashed. "wineboot -k" does that:
+start.exe runs it in such a job, and it ends start.exe. Processes left over then
+waited forever in the kernel, and registry changes not saved yet were lost.
+---
+diff --git a/server/process.c b/server/process.c
+--- a/server/process.c
++++ b/server/process.c
+@@ -1475,7 +1475,8 @@ DECL_HANDLER(terminate_process)
+     }
+ 
+     terminate_process( process, current, exit_code );
+-    reply->self = (current->process == process);
++    /* current is gone if the caller was in a kill-on-close job of the process */
++    reply->self = (current && current->process == process);
+     if (reply->self) reply->exit_code = current->exit_code;
+     release_object( process );
+ }

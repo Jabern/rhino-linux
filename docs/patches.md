@@ -1,6 +1,6 @@
 # Wine Patches Reference
 
-This repository keeps 42 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
+This repository keeps 43 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
 
 Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they follow up, and removed eight patches that had no effect for Rhino or worked against Windows' behavior: see [Removed in 1.5.11](#removed-in-1511) and [Old numbers](#old-numbers).
 
@@ -52,6 +52,7 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 | 41 | [`41-winex11-other-processes-frames-after-restore`](../patches/41-winex11-other-processes-frames-after-restore.patch) | `winex11.drv`, `win32u` | Edge's pages don't stay black after a window is minimized and restored |
 | 42 | [`42-comctl32-listview-clicks-header-order`](../patches/42-comctl32-listview-clicks-header-order.patch) | `comctl32` | Rhino 7's toolbar check boxes can be clicked, and its layer popup isn't garbled |
 | 43 | [`43-uxtheme-tooltip-fill-color`](../patches/43-uxtheme-tooltip-fill-color.patch) | `uxtheme` | Rhino 7's tooltips aren't black |
+| 44 | [`44-server-terminate-process-in-job`](../patches/44-server-terminate-process-in-job.patch) | `server` | `rhino-linux --stop` doesn't crash the wineserver, which lost the last settings and left a process behind |
 
 ---
 
@@ -335,6 +336,12 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 - **Problem**: Rhino 7's toolbar tooltips were black boxes with black text; only the mouse icons showed. A trace shows Rhino asking the theme for the "Tooltip" class's `TMT_GLOWCOLOR` (part 1, state 1), which Wine's theme doesn't define, and then filling the tooltip with RGB(0,0,0). Changing the tooltip colors in winecfg only changed the text.
 - **Fix**: when the theme has no such color, `GetThemeColor` returns the system's tooltip background (`COLOR_INFOBK`), the color that belongs with the text color. Other classes and colors still fail as before.
 - **Checked**: Rhino 7.38 on a hidden screen: black before, black text on white after. Not checked: which color Windows' own theme has there, dark colors, Rhino 8 and 9.
+
+### Patch 44: Stopping Wine Doesn't Crash Its Server
+- **Subsystem**: `server/process.c`
+- **Problem**: `rhino-linux --stop` left an `explorer.exe` behind, which kept the Flatpak's sandbox alive. The launcher runs `wineboot -k`, which ends every process, also the `start.exe` that it was started by. `start.exe` keeps the program it starts in a job that ends with it, so the wineserver ended wineboot too, in the middle of its own request. The server then read the caller, which was gone, and crashed. A process whose threads wait in the kernel (ntsync) without a time limit doesn't notice that. The server saves the registry every 30 s and when it ends, so a crash also lost the changes since the last save.
+- **Fix**: the `terminate_process` request checks that the caller still exists before it fills in the reply.
+- **Checked**: the same wineserver without and with the patch, on a Rhino 7 copy, each stopped 8 times as the launcher does: without it 8 crashes, 8 times `explorer.exe` left and 8 times a registry value written just before lost; with it none of that. Rhino 7 in the Flatpak with `--stop`: the server crashed and `explorer.exe` stayed in 3 of 3 without the patch (the sandbox was still there after 60 s), in 0 of 4 with it (gone within 3 s, timed once). Not checked: Rhino 8 and 9, the WebView2 test suite with this server.
 
 ## Replaced in Wine 12.0-rc1
 
