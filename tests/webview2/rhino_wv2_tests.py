@@ -419,6 +419,12 @@ def _():
     return "seconds per open: %r" % times
 
 
+def screen_scale():
+    """Pixels per Eto unit: the interface size (LogPixels). Rhino is DPI aware."""
+    import ctypes
+    return ctypes.windll.user32.GetDpiForSystem() / 96.0
+
+
 class InputForm(object):
     """A form with a text box and a button above its content, to see that X key and button
     events still reach it: run.py presses a key in it and clicks the button at each step."""
@@ -454,12 +460,13 @@ class InputForm(object):
             p = os.path.join(DIR, "input-%s.%s" % (step, f))
             if os.path.exists(p):
                 os.remove(p)
-        # screen coordinates, the X root window's at 96 dpi as on the test screen
+        # Eto's screen coordinates, in pixels: the X root window's
+        scale = screen_scale()
         loc = self.button.PointToScreen(ed.PointF(self.button.Width / 2.0, self.button.Height / 2.0))
-        want = {"title": self.title, "x": int(loc.X), "y": int(loc.Y)}
+        want = {"title": self.title, "x": int(loc.X * scale), "y": int(loc.Y * scale)}
         if probe is not None:
             at = probe.PointToScreen(ed.PointF(probe.Width / 2.0, probe.Height / 2.0))
-            want["probe"] = [int(at.X), int(at.Y)]
+            want["probe"] = [int(at.X * scale), int(at.Y * scale)]
         if xtree:
             want["xtree"] = True
         ready = os.path.join(DIR, "input-%s.ready" % step)
@@ -501,6 +508,7 @@ def _():
     blue = lambda px: px is not None and px[2] > 150 and px[0] < 110  # the page's #36c
     docked = [False]
     masks = []
+    px_of = lambda v: int(round(v * screen_scale()))
 
     def dump_windows(top, name):
         # every window below top, with its owner, class and styles (for a page that went black)
@@ -553,7 +561,7 @@ def _():
         user32.SetWindowLongW(h, GWL_STYLE, signed((style & ~(WS_POPUP | WS_CAPTION | WS_THICKFRAME)) | WS_CHILD))
         docked[0] = True
         assert user32.SetParent(h, host), "SetParent into the target failed"
-        user32.SetWindowPos(h, None, 0, 120, 880, 500, 0x0040 | 0x0004)  # SWP_SHOWWINDOW | SWP_NOZORDER
+        user32.SetWindowPos(h, None, 0, px_of(120), px_of(880), px_of(500), 0x0040 | 0x0004)  # SWP_SHOWWINDOW | SWP_NOZORDER
         pump_until(lambda: False, 2)
         k, c, t, px = dst.check_input("docked", need, probe=wv)
         masks.append(t)
@@ -562,7 +570,7 @@ def _():
         user32.SetWindowLongW(h, GWL_STYLE, signed(style))
         user32.SetParent(h, None)
         docked[0] = False
-        user32.SetWindowPos(h, None, 100, 100, 900, 700, 0x0040 | 0x0004 | 0x0020)  # | SWP_FRAMECHANGED
+        user32.SetWindowPos(h, None, 100, 100, px_of(900), px_of(700), 0x0040 | 0x0004 | 0x0020)  # | SWP_FRAMECHANGED
         pump_until(lambda: False, 2)
         k, c, t, px = src.check_input("floated", need, probe=wv)
         masks.append(t)
@@ -585,7 +593,7 @@ def _():
             user32.ShowWindow(h, 9)  # SW_RESTORE
             pump_until(lambda: False, 2)
         def resize():
-            user32.SetWindowPos(h, None, 0, 0, src.form.Width + 1, src.form.Height, 0x0002 | 0x0004)  # NOMOVE | NOZORDER
+            user32.SetWindowPos(h, None, 0, 0, px_of(src.form.Width) + 1, px_of(src.form.Height), 0x0002 | 0x0004)  # NOMOVE | NOZORDER
             pump_until(lambda: False, 2)
         for n, gap in enumerate((2, 0.1, 0.5, 1)):
             minimize_restore(gap)
@@ -616,7 +624,7 @@ def _():
         user32.SetWindowLongW(h, GWL_STYLE, signed((style & ~(WS_POPUP | WS_CAPTION | WS_THICKFRAME)) | WS_CHILD))
         docked[0] = True
         assert user32.SetParent(h, fhost), "SetParent into the frame failed"
-        user32.SetWindowPos(h, None, 0, 120, 880, 500, 0x0040 | 0x0004)
+        user32.SetWindowPos(h, None, 0, px_of(120), px_of(880), px_of(500), 0x0040 | 0x0004)
         pump_until(lambda: False, 2)
         k, c, tf, framed = frame.check_input("framed", need, probe=wv)
         masks.append(tf)
@@ -624,7 +632,7 @@ def _():
         assert user32.SetParent(h, host), "SetParent back into the dock failed"
         frame.form.Close()
         frame = None
-        user32.SetWindowPos(h, None, 0, 120, 880, 500, 0x0040 | 0x0004)
+        user32.SetWindowPos(h, None, 0, px_of(120), px_of(880), px_of(500), 0x0040 | 0x0004)
         pump_until(lambda: False, 2)
         k, c, t, redocked = dst.check_input("re-docked", need, probe=wv)
         masks.append(t)
@@ -640,11 +648,11 @@ def _():
                 dump_windows(host, "windows-re-docked.txt")
             except Exception as e:
                 masks.append("window dump failed: %s" % e)
-            user32.SetWindowPos(h, None, 1, 121, 0, 0, 0x0001 | 0x0004 | 0x0010)  # NOSIZE | NOZORDER | NOACTIVATE
+            user32.SetWindowPos(h, None, 1, px_of(120) + 1, 0, 0, 0x0001 | 0x0004 | 0x0010)  # NOSIZE | NOZORDER | NOACTIVATE
             pump_until(lambda: False, 3)
             moved = dst.check_input("re-docked-moved", need, probe=wv)[3]
-            user32.SetWindowPos(h, None, 0, 120, 0, 0, 0x0001 | 0x0004 | 0x0010)
-            user32.SetWindowPos(host, None, 0, 0, dst.form.Width + 1, dst.form.Height, 0x0002 | 0x0004)  # NOMOVE | NOZORDER
+            user32.SetWindowPos(h, None, 0, px_of(120), 0, 0, 0x0001 | 0x0004 | 0x0010)
+            user32.SetWindowPos(host, None, 0, 0, px_of(dst.form.Width) + 1, px_of(dst.form.Height), 0x0002 | 0x0004)  # NOMOVE | NOZORDER
             pump_until(lambda: False, 3)
             resized = dst.check_input("re-docked-resized", need, probe=wv)[3]
             # with 38 v2 and v3 Edge's page stayed black here, until the dock was resized (README.md)
