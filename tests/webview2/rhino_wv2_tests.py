@@ -441,7 +441,7 @@ def _():
         finally:
             held.Close()
         # Edge may not replace an open file; a browser that can has to replace all of it
-        assert state == "Completed" or state.startswith("Interrupted"), "file open: %s" % state
+        assert state != "InProgress", "file open: the download never ended (the browser crashed?)"
         want = "third" if state == "Completed" else "second"
         assert content() == want, "file open: %s, file has %r" % (state, content())
         notes.append("file open: %s, file has %r" % (state, want))
@@ -452,7 +452,10 @@ def _():
         left = [f for f in os.listdir(os.path.dirname(path)) if f != "saved.txt" and ":" not in f]
         assert not left, "left behind: %r" % left
     finally:
-        core.DownloadStarting -= starting
+        try:
+            core.DownloadStarting -= starting
+        except Exception:  # the browser is gone: keep the failure above
+            pass
     return "; ".join(notes)
 
 
