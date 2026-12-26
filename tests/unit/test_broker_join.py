@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """rhino-broker.py join: runs the command here without a broker and leaves a broker for
 later launches, and runs it in the broker's instance when there is one. Needs no Wine."""
-import fcntl, os, subprocess, sys, tempfile, time
+import fcntl, os, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
 BROKER = Path(__file__).resolve().parents[2] / "tools" / "rhino-broker.py"
@@ -76,6 +76,29 @@ with tempfile.TemporaryDirectory() as prefix:
             else:
                 time.sleep(1)
                 check("a broker with nothing to do leaves nothing behind", not closing.exists() and not sock.exists())
+        # A prefix deleted while its broker is idle, with a client that never sends its command
+        gone = Path(prefix, "gone")
+        gone.mkdir()
+        st = os.stat(gone)
+        gsock = sock.with_name("broker-%x-%x.sock" % (st.st_dev, st.st_ino))
+        quick.write_text(quick.read_text().replace("settimeout(10)", "settimeout(3)"))
+        subprocess.run([sys.executable, str(quick), "claim", str(gone)])
+        silent = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        silent.connect(str(gsock))
+        gone.rmdir()
+        with open(gsock.with_suffix(".lock"), "w") as lock:
+            ended, end = False, time.monotonic() + 15
+            while not ended and time.monotonic() < end:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    ended = True
+                except OSError:
+                    time.sleep(0.2)
+        check("a broker ends when its prefix is deleted and a caller stays silent",
+              ended and not gsock.exists() and not Path(str(gsock) + ".closing").exists())
+        silent.close()
+        subprocess.run(["pkill", "-f", "rhino-broker.py claim " + str(gone)])
+        gsock.with_suffix(".lock").unlink(missing_ok=True)
         # The launcher, when another instance took the prefix and doesn't listen yet: it
         # waits and starts Rhino once, here when that one ends.
         root = Path(prefix, "rhino")

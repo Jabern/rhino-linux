@@ -147,7 +147,9 @@ def serve_client(conn, clients):
 def handle_client(conn):
     with conn:
         try:
+            conn.settimeout(10)  # a caller sends its command at once
             kind, data = recv_msg(conn)
+            conn.settimeout(None)
             request = json.loads(data)
             proc = subprocess.Popen(request["argv"], cwd=request["cwd"], env=request["env"],
                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -210,6 +212,12 @@ def serve(prefix, server, lock_fd, ready_fd, owner=None):
     os.close(ready_fd)
     started = time.monotonic()
 
+    def running():
+        try:
+            return wineserver_running(prefix)
+        except OSError:  # the prefix was deleted
+            return False
+
     def watch():
         # Leave once the wineserver ended and nothing runs for a caller, so that
         # this Flatpak instance can end too; give the launcher time to start it.
@@ -221,11 +229,7 @@ def serve(prefix, server, lock_fd, ready_fd, owner=None):
             # precompiling) before any Wine process runs
             if owner and alive(owner):
                 continue
-            try:
-                running = wineserver_running(prefix)
-            except OSError:  # the prefix was deleted
-                running = False
-            if clients or running:
+            if clients or running():
                 continue
             # Out of reach first, so that no launch connects from here on, then a look
             # at whether one just did: it would be lost if this process ended now.
@@ -235,12 +239,14 @@ def serve(prefix, server, lock_fd, ready_fd, owner=None):
             except OSError:
                 closing = None
             time.sleep(0.5)
-            if clients or wineserver_running(prefix):
-                if closing:
-                    os.rename(closing, sock_path)
-                continue
+            busy = clients or running()
             if closing:
-                os.unlink(closing)
+                try:
+                    os.rename(closing, sock_path) if busy else os.unlink(closing)
+                except OSError:  # /tmp was cleaned
+                    pass
+            if busy:
+                continue
             os._exit(0)
 
     threading.Thread(target=watch, daemon=True).start()
