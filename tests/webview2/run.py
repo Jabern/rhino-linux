@@ -336,6 +336,9 @@ def main():
     for t in summary["results"]:
         print("  %s %-62s %6d ms  %s" % ("PASS" if t["ok"] else "FAIL", t["name"], t["ms"],
                                          str(t["detail"]).splitlines()[0][:90]))
+    unchecked = [t["name"] for t in summary["results"] if t["ok"] and "NOT CHECKED" in str(t["detail"])]
+    if unchecked:
+        print("  passed, but only in part (NOT CHECKED above): " + "; ".join(unchecked))
     for step, s in summary["steps"].items():
         print("  UI   %-62s %s" % (step, s["processes"]))
     for step, s in summary.get("input", {}).items():

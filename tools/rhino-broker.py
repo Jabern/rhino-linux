@@ -137,7 +137,14 @@ def kill_session(sid, sig):
             pass
 
 
-def serve_client(conn, children):
+def serve_client(conn, clients):
+    try:
+        handle_client(conn)
+    finally:
+        clients.discard(conn)
+
+
+def handle_client(conn):
     with conn:
         try:
             kind, data = recv_msg(conn)
@@ -152,7 +159,6 @@ def serve_client(conn, children):
             except OSError:
                 pass
             return
-        children.add(proc)
 
         if request.get("cancel_with_caller"):
             def watch_caller():
@@ -181,7 +187,6 @@ def serve_client(conn, children):
         code = proc.wait()
         for t in threads:
             t.join()
-        children.discard(proc)
         try:
             send_msg(conn, b"x", str(code).encode())
         except OSError:
@@ -199,7 +204,7 @@ def alive(pid):
 
 
 def serve(prefix, server, lock_fd, ready_fd, owner=None):
-    children = set()
+    clients = set()  # connections accepted and not finished, from before their command starts
     sock_path, _ = paths(prefix)
     os.write(ready_fd, b"1")
     os.close(ready_fd)
@@ -220,17 +225,29 @@ def serve(prefix, server, lock_fd, ready_fd, owner=None):
                 running = wineserver_running(prefix)
             except OSError:  # the prefix was deleted
                 running = False
-            if not children and not running:
-                try:
-                    os.unlink(sock_path)
-                except OSError:
-                    pass
-                os._exit(0)
+            if clients or running:
+                continue
+            # Out of reach first, so that no launch connects from here on, then a look
+            # at whether one just did: it would be lost if this process ended now.
+            closing = sock_path + ".closing"
+            try:
+                os.rename(sock_path, closing)
+            except OSError:
+                closing = None
+            time.sleep(0.5)
+            if clients or wineserver_running(prefix):
+                if closing:
+                    os.rename(closing, sock_path)
+                continue
+            if closing:
+                os.unlink(closing)
+            os._exit(0)
 
     threading.Thread(target=watch, daemon=True).start()
     while True:
         conn, _ = server.accept()
-        threading.Thread(target=serve_client, args=(conn, children), daemon=True).start()
+        clients.add(conn)
+        threading.Thread(target=serve_client, args=(conn, clients), daemon=True).start()
 
 
 def claim(prefix, owner=None):
@@ -239,6 +256,7 @@ def claim(prefix, owner=None):
     try:
         fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
+        os.close(lock_fd)
         return OTHER_OWNER
     try:
         os.unlink(sock_path)  # left over by a broker that did not exit cleanly

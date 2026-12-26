@@ -515,11 +515,16 @@ fi
 # This instance runs the prefix's wineserver: take the broker, so that later
 # launches run here. If another instance just took it, run there instead.
 if use_broker; then
-    rc=0; python3 "$BROKER" claim "$WINEPREFIX" "$$" || rc=$?   # kept while this launcher lives
-    if [ "$rc" -eq 4 ]; then
-        export RHINO_START_ENV="$start_env"
-        rc=0; forward_to_broker "$WINEPREFIX" "${ORIG_ARGS[@]}" || rc=$?
-        exit "$rc"
+    for try in {1..30}; do
+        rc=0; python3 "$BROKER" claim "$WINEPREFIX" "$$" || rc=$?   # kept while this launcher lives
+        [ "$rc" -eq 4 ] || break
+        rc=0; RHINO_START_ENV="$start_env" forward_to_broker "$WINEPREFIX" "${ORIG_ARGS[@]}" || rc=$?
+        [ "$rc" -eq 3 ] || exit "$rc"
+        sleep 0.1   # that instance is just starting or ending
+    done
+    if [ "$rc" -eq 3 ]; then
+        echo "error: another Rhino on Linux is starting or closing and doesn't answer; try again" >&2
+        exit 1
     fi
 fi
 

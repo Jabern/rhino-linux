@@ -555,6 +555,11 @@ def _():
         k, c, t, _ = src.check_input("before", need=(False, False), probe=wv)
         masks.append(t)
         need = (k, c)
+        if Rhino.RhinoApp.Version.Major < 9:
+            assert k and c, "no input reaches a form before docking, so the steps below would show nothing: " + t
+        elif not (k and c):
+            masks.insert(0, "NOT CHECKED: whether %s still arrive (Rhino 9 gives a script's forms none)" % (
+                " and ".join(n for n, came in (("keys", k), ("clicks", c)) if not came)))
         h, host = ctypes.c_void_p(int(src.form.NativeHandle.ToInt64())), ctypes.c_void_p(
             int(dst.form.NativeHandle.ToInt64()))
         style = user32.GetWindowLongW(h, GWL_STYLE) & 0xFFFFFFFF
