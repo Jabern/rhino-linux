@@ -1,0 +1,19 @@
+From: Jabern <Jabern@users.noreply.github.com>
+Subject: [PATCH] shell32: Don't crash when IFileOperation can't move a file
+
+When MoveFileExW failed, the item of the destination was released, which isn't
+created yet at that point: a NULL pointer. Microsoft's Edge WebView2 moves a download
+over an existing file this way, so the whole browser ended when that file was still
+open. The move now reports its error.
+---
+diff --git a/dlls/shell32/shlfileop.c b/dlls/shell32/shlfileop.c
+--- a/dlls/shell32/shlfileop.c
++++ b/dlls/shell32/shlfileop.c
+@@ -1962,7 +1962,6 @@ static HRESULT copy_engine_move(struct file_operation *operation, struct copy_en
+                 return hr;
+             return COPYENGINE_S_DONT_PROCESS_CHILDREN;
+         }
+-        IShellItem_Release(*dest_folder);
+         return HRESULT_FROM_WIN32(GetLastError());
+     }
+ 

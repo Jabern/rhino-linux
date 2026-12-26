@@ -1,6 +1,6 @@
 # Wine Patches for Rhinoceros on Linux
 
-This directory contains 45 topic patches for Wine 12.0-rc1 that make **McNeel Rhinoceros** run on Linux under X11 / Xwayland: viewports, WebView2 panels, Cloud Zoo sign-in, menus and window management. Patches that fix the same feature are kept as one patch. [docs/patches.md](../docs/patches.md) explains each patch and records which patches upstream Wine has replaced.
+This directory contains 46 topic patches for Wine 12.0-rc1 that make **McNeel Rhinoceros** run on Linux under X11 / Xwayland: viewports, WebView2 panels, Cloud Zoo sign-in, menus and window management. Patches that fix the same feature are kept as one patch. [docs/patches.md](../docs/patches.md) explains each patch and records which patches upstream Wine has replaced.
 
 ---
 
@@ -53,6 +53,7 @@ This directory contains 45 topic patches for Wine 12.0-rc1 that make **McNeel Rh
 | **44** | `44-server-terminate-process-in-job.patch` | `server` | `rhino-linux --stop` no longer crashes the wineserver: the last settings are saved and no `explorer.exe` stays behind. |
 | **45** | `45-comctl32-listview-subitem-clicks.patch` | `comctl32` | Rhino 7: the visibility, lock and color icons in the layer popup can be clicked. The hit test missed columns shown left of the list's first column. |
 | **46** | `46-dwrite-natural-text.patch` | `dwrite` | WPF text: letters no longer run together (outlines at quarter pixels instead of Tahoma's pixel letters), and windows that mix aliased and smooth text no longer crash Rhino. |
+| **47** | `47-shell32-failed-move-no-crash.patch` | `shell32` | Microsoft's Edge WebView2 no longer crashes when a download replaces a file that another program has open: the download fails with "access denied" and the old file stays. |
 
 ---
 

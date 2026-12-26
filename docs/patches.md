@@ -1,6 +1,6 @@
 # Wine Patches Reference
 
-This repository keeps 45 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
+This repository keeps 46 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
 
 Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they follow up, and removed eight patches that had no effect for Rhino or worked against Windows' behavior: see [Removed in 1.5.11](#removed-in-1511) and [Old numbers](#old-numbers).
 
@@ -55,6 +55,7 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 | 44 | [`44-server-terminate-process-in-job`](../patches/44-server-terminate-process-in-job.patch) | `server` | `rhino-linux --stop` doesn't crash the wineserver, which lost the last settings and left a process behind |
 | 45 | [`45-comctl32-listview-subitem-clicks`](../patches/45-comctl32-listview-subitem-clicks.patch) | `comctl32` | The icons in Rhino 7's layer popup can be clicked |
 | 46 | [`46-dwrite-natural-text`](../patches/46-dwrite-natural-text.patch) | `dwrite` | Letters in WPF panels don't run together, and mixed text modes don't crash Rhino |
+| 47 | [`47-shell32-failed-move-no-crash`](../patches/47-shell32-failed-move-no-crash.patch) | `shell32` | A download over a file that is open doesn't crash Edge's web panels |
 
 ---
 
@@ -359,6 +360,12 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 - **Problem**: two faults in how DirectWrite draws text. Letters ran together ("ou", "hn", "ti"): WPF's default text mode uses fractional letter widths, but Wine drew the pixel letters embedded in its Tahoma, cut off to whole pixels. And the glyph cache didn't tell aliased bitmaps from antialiased ones, which have another size: a WPF window with both kinds of text crashed Rhino 7.
 - **Fix**: glyphs are cached separately for aliased, antialiased and natural modes. The natural modes use the font's outlines (the embedded bitmap only for glyphs without an outline), placed at quarter pixels horizontally. The other modes look the same as before.
 - **Checked**: in Rhino 7.38, a script that draws WPF text in all modes crashed Rhino in 2 of 2 runs before, and in 0 of 6 after (3 of them before the quarter-pixel positions were added, 3 with the final patch). Labels drawn at 11 to 13 px no longer run together. Tabs and panel titles in Rhino 7 and 8 are drawn slightly softer; Rhino 9 looks the same. Wine's dwrite tests give the same results with and without the patch. Not checked: 32-bit programs, vertical subpixel positions (not done), small Asian fonts with embedded bitmaps, and the reporter's own Bella panel, whose labels already looked right here at a smaller size.
+
+### Patch 47: Downloads Over an Open File Don't Crash Edge
+- **Subsystem**: `dlls/shell32/shlfileop.c`
+- **Problem**: with `RHINO_WEBVIEW=edge`, saving a download over an existing file sometimes ended the browser, and with it every web panel. When an application picks an existing file, Edge writes the download beside it and moves it into place with `IFileOperation`. If that move failed, because the old file was still open somewhere or is read-only, Wine released an object it hadn't created yet. Upstream Wine has the same fault (master on 2026-12-26). WebView2-Linux doesn't use this code.
+- **Fix**: the wrong release is gone; the move reports its error, and Edge ends the download as interrupted. The old file stays, the downloaded one is dropped.
+- **Checked**: Edge 116 in a small test program, without Rhino. With the old file held open, 16 of 16 starts crashed before, each leaving a `name (1).txt` behind; 0 of 56 after, every such download ended with "access denied" and nothing was left behind. With the file closed, all downloads replaced it, before and after (200 of 200 each). The three crash dumps from Rhino 8 and 9 show the same fault with the same error; there the web panel test itself most likely still had the file open. Seen once and not explained: one of these 56 test programs hung at its end, after its downloads. Not checked: Rhino itself with the patch, and what Windows does when the old file was opened with `FILE_SHARE_DELETE` (Wine refuses to replace it).
 
 ## Replaced in Wine 12.0-rc1
 
