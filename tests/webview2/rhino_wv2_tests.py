@@ -403,6 +403,59 @@ def _():
     return "%d bytes, capture.png" % len(data)
 
 
+@test("download: replaces an existing file; while that file is open the browser goes on")
+def _():
+    core, path, ops, notes = b[0].core, os.path.join(DIR, "downloads", "saved.txt"), [], []
+
+    def starting(s, e):
+        e.ResultFilePath = path
+        e.Handled = True  # no download flyout
+        ops.append(e.DownloadOperation)
+
+    def download(text):
+        # a new page each time: a page's second download without a click is held back
+        b[0].load_html("<title>%s</title><body>x</body>" % text)
+        n = len(ops)
+        b[0].js("var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['%s']));"
+                "a.download = 'x.txt'; document.body.appendChild(a); a.click(); return 1;" % text)
+        assert pump_until(lambda: len(ops) > n, 30), "DownloadStarting never came for " + text
+        # InProgress to the end: the browser process is gone (Edge before patch 47)
+        pump_until(lambda: str(ops[n].State) != "InProgress", 30)
+        state = str(ops[n].State)
+        return state if state != "Interrupted" else "Interrupted %s" % ops[n].InterruptReason
+
+    def content():  # closed at once: IronPython leaves a plain open() to the garbage collector
+        with open(path) as f:
+            return f.read()
+
+    if os.path.exists(path):
+        os.remove(path)
+    core.DownloadStarting += starting
+    try:
+        for text in ("first", "second"):
+            state = download(text)
+            assert state == "Completed" and content() == text, "%s: %s, file has %r" % (text, state, content())
+        held = System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite)
+        try:
+            state = download("third")
+        finally:
+            held.Close()
+        # Edge may not replace an open file; a browser that can has to replace all of it
+        assert state == "Completed" or state.startswith("Interrupted"), "file open: %s" % state
+        want = "third" if state == "Completed" else "second"
+        assert content() == want, "file open: %s, file has %r" % (state, content())
+        notes.append("file open: %s, file has %r" % (state, want))
+        b[0].load_html("<title>alive</title><body>x</body>")
+        assert b[0].wv.DocumentTitle == "alive", "no page after it: title %r" % b[0].wv.DocumentTitle
+        state = download("fourth")
+        assert state == "Completed" and content() == "fourth", "closed again: %s, file has %r" % (state, content())
+        left = [f for f in os.listdir(os.path.dirname(path)) if f != "saved.txt" and ":" not in f]
+        assert not left, "left behind: %r" % left
+    finally:
+        core.DownloadStarting -= starting
+    return "; ".join(notes)
+
+
 @test("close and reopen: three WebViews in a row")
 def _():
     b[0].close()
@@ -476,7 +529,8 @@ class InputForm(object):
         done = os.path.join(DIR, "input-%s.done" % step)
         assert pump_until(lambda: os.path.exists(done), 60), "run.py never sent the input"
         pump_until(lambda: self.clicks[0] > 0 and "w" in self.keys, 5)
-        sent = json.load(open(done))
+        with open(done) as f:
+            sent = json.load(f)
         assert sent.get("window"), "run.py found no X window titled %r (visible %s); X windows:\n%s" % (
             self.title, self.form.Visible, sent.get("tree"))
         key, click = "w" in self.keys, self.clicks[0] > 0
