@@ -554,6 +554,10 @@ def _():
         # while the Script Editor runs this script, so there only the X event masks are checked.
         k, c, t, _ = src.check_input("before", need=(False, False), probe=wv)
         masks.append(t)
+        if not (k and c) and Rhino.RhinoApp.Version.Major < 9:
+            # With WebView2-Linux v0.3 at interface sizes above 100 % only this first key is lost (not with Edge)
+            k, c, t, _ = src.check_input("before-again", need=(False, False), probe=wv)
+            masks.append(t)
         need = (k, c)
         if Rhino.RhinoApp.Version.Major < 9:
             assert k and c, "no input reaches a form before docking, so the steps below would show nothing: " + t
