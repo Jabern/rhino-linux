@@ -143,6 +143,10 @@ def browser_processes(prefix, wine_dir):
 
 def start_screen(out):
     """A headless mutter with Xwayland, as build-wine/test-screen used: returns (proc, env)."""
+    # ended early (kill, a closed terminal), a test still has to run its cleanup, which stops
+    # the screen: processes left behind outlive it for days
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, lambda n, _: sys.exit("ended by signal %d" % n))
     envfile = out / "screen.env"
     envfile.unlink(missing_ok=True)
     inner = out / "screen-inner.sh"
