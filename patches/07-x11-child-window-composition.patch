@@ -1474,8 +1474,8 @@ index 1411401d..bd9fa684 100644
 +            /* the X window covers the visible rect, not the window rect */
 +            RECT rect;
 +
-+            if (!get_screen_rects( parent, NtUserGetDpiForWindow( parent ), NULL, NULL, &rect ))
-+                NtUserGetWindowRect( parent, &rect, NtUserGetDpiForWindow( parent ));
++            if (!get_screen_rects( parent, NtUserGetWinMonitorDpi( parent, MDT_RAW_DPI ), NULL, NULL, &rect ))
++                NtUserGetWindowRect( parent, &rect, NtUserGetWinMonitorDpi( parent, MDT_RAW_DPI ));
 +            *origin = virtual_screen_to_root( rect.left, rect.top );
 +            return window;
 +        }
@@ -1492,7 +1492,7 @@ index 1411401d..bd9fa684 100644
 +    POINT origin, pos;
 +
 +    get_x11_parent_window( hwnd, &origin );
-+    NtUserGetWindowRect( hwnd, &rect, NtUserGetDpiForWindow( hwnd ));
++    NtUserGetWindowRect( hwnd, &rect, NtUserGetWinMonitorDpi( hwnd, MDT_RAW_DPI ));
 +    pos = virtual_screen_to_root( rect.left, rect.top );
 +    pos.x -= origin.x;
 +    pos.y -= origin.y;
@@ -1516,7 +1516,7 @@ index 1411401d..bd9fa684 100644
 +static void sync_x11_child_clip( struct x11drv_win_data *data )
 +{
 +#ifdef HAVE_LIBXSHAPE
-+    UINT dpi = NtUserGetDpiForWindow( data->hwnd );
++    UINT dpi = NtUserGetWinMonitorDpi( data->hwnd, MDT_RAW_DPI );
 +    HWND parent, desktop = NtUserGetDesktopWindow();
 +    RECT window, clip, client;
 +    XRectangle rect;

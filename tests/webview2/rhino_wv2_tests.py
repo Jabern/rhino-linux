@@ -595,7 +595,8 @@ def _():
         def resize():
             user32.SetWindowPos(h, None, 0, 0, px_of(src.form.Width) + 1, px_of(src.form.Height), 0x0002 | 0x0004)  # NOMOVE | NOZORDER
             pump_until(lambda: False, 2)
-        for n, gap in enumerate((2, 0.1, 0.5, 1)):
+        # WV2_RESTORES=10: ten times as many, for a fault that comes rarely
+        for n, gap in enumerate((2, 0.1, 0.5, 1) * int(os.environ.get("WV2_RESTORES") or 1)):
             minimize_restore(gap)
             step = "restored-%d" % (n + 1)
             k, c, t, px = src.check_input(step, need, probe=wv)
