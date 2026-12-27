@@ -27,7 +27,8 @@ def config_wine():
 
 def add_startup_command(prefix, version, command):
     """Rhino's "run these commands every time Rhino starts" (Options/General/
-    StartupCommands in its settings file). Returns the settings file and its original text, to put back."""
+    StartupCommands in its settings file). Returns the settings file, its original text, to put back,
+    and the text to write."""
     files = list(prefix.glob("drive_c/users/*/AppData/Roaming/McNeel/Rhinoceros/%s.0/settings/"
                              "settings-Scheme__Default.xml" % version))
     if not files:
@@ -47,8 +48,19 @@ def add_startup_command(prefix, version, command):
                             + nl + '        ' + entry + nl + '      </child>', 1)
     else:
         sys.exit("no Options section in " + str(f))
-    f.write_bytes((b"\xef\xbb\xbf" if original.startswith(b"\xef\xbb\xbf") else b"") + text.encode("utf-8"))
-    return f, original
+    return f, original, (b"\xef\xbb\xbf" if original.startswith(b"\xef\xbb\xbf") else b"") + text.encode("utf-8")
+
+
+def exit_on_signals():
+    """Ended early (kill, a closed terminal), a test still has to run its cleanup, which puts Rhino's
+    settings back and stops the screen: processes left behind outlive it for days. "timeout" sends its
+    signal twice (to the process and to its group), so only the first one counts."""
+    def ended(n, _):
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, lambda *_: None)
+        sys.exit("ended by signal %d" % n)
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, ended)
 
 
 def screenshot(env, png):
@@ -148,10 +160,7 @@ def browser_processes(prefix, wine_dir):
 
 def start_screen(out):
     """A headless mutter with Xwayland, as build-wine/test-screen used: returns (proc, env)."""
-    # ended early (kill, a closed terminal), a test still has to run its cleanup, which stops
-    # the screen: processes left behind outlive it for days
-    for sig in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, lambda n, _: sys.exit("ended by signal %d" % n))
+    exit_on_signals()
     envfile = out / "screen.env"
     envfile.unlink(missing_ok=True)
     inner = out / "screen-inner.sh"
@@ -172,10 +181,14 @@ def start_screen(out):
                              "--virtual-monitor", "1920x1080", "--wayland-display", "wv2test-wl-%d" % os.getpid(),
                              "--", str(inner), str(envfile)],
                             env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-    for _ in range(60):
-        if envfile.exists():
-            return proc, dict(l.split("=", 1) for l in envfile.read_text().split())
-        time.sleep(0.5)
+    try:
+        for _ in range(60):
+            if envfile.exists():
+                return proc, dict(l.split("=", 1) for l in envfile.read_text().split())
+            time.sleep(0.5)
+    except BaseException:
+        stop(proc)
+        raise
     stop(proc)
     sys.exit("the hidden screen did not start; see " + str(out / "mutter.log"))
 
@@ -240,17 +253,11 @@ def main():
     # in a way Rhino doesn't parse, and Rhino 9's command autocomplete loses typed keys.
     # Rhino 9 has no RunPythonScript; its script editor runs a file.
     run_cmd = ("_-RunPythonScript " if a.version == "8" else "_-ScriptEditor _Run ") + SCRIPT
-    def stopped(*_):  # "timeout" sends SIGTERM twice; still put the settings back and end the screen
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        sys.exit(143)
-    signal.signal(signal.SIGTERM, stopped)
-    settings_file, settings_text = add_startup_command(prefix, a.version, run_cmd)
+    settings_file, settings_text, settings_run = add_startup_command(prefix, a.version, run_cmd)
     crash = list(prefix.glob("drive_c/users/*/Desktop/RhinoDotNetCrash.txt"))
     crash_before = {str(c): c.stat().st_mtime for c in crash}
 
-    screen, senv = start_screen(out)
     env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY",)}
-    env.update(senv)
     env.update({"RHINO_CRASH_WINDOW": "0", "RHINO_PREFIX": str(prefix), "RHINO_WEBVIEW": a.mode, "RHINO_VERSION": a.version,
                 "WV2HOST_LOG": str(out / "wv2host.log")})
     wine = a.wine or config_wine()
@@ -262,11 +269,16 @@ def main():
     wineserver = env["RHINO_WINESERVER"]
 
     summary = {"version": a.version, "mode": a.mode, "steps": {}, "processes": []}
-    t0 = time.time()
-    rhino = subprocess.Popen([str(LAUNCHER), "--version", a.version, "/nosplash"],
-                             env=env, stdout=open(out / "rhino.log", "wb"), stderr=subprocess.STDOUT)
     results = tdir / "results.json"
+    screen = rhino = None
+    exit_on_signals()
     try:
+        settings_file.write_bytes(settings_run)
+        screen, senv = start_screen(out)
+        env.update(senv)
+        t0 = time.time()
+        rhino = subprocess.Popen([str(LAUNCHER), "--version", a.version, "/nosplash"],
+                                 env=env, stdout=open(out / "rhino.log", "wb"), stderr=subprocess.STDOUT)
         title = "Rhino " + a.version
         if subprocess.run([sys.executable, str(HERE / "xshot.py"), "wait", title, "300"], env=env,
                           capture_output=True).returncode:
@@ -314,13 +326,15 @@ def main():
         pass
     finally:
         settings_file.write_bytes(settings_text)
-        wenv = dict(env, WINEPREFIX=str(prefix))
-        subprocess.run([wineserver, "-k"], env=wenv, capture_output=True)
-        try:
-            rhino.wait(30)
-        except subprocess.TimeoutExpired:
-            rhino.kill()
-        stop(screen)
+        if rhino:
+            wenv = dict(env, WINEPREFIX=str(prefix))
+            subprocess.run([wineserver, "-k"], env=wenv, capture_output=True)
+            try:
+                rhino.wait(30)
+            except subprocess.TimeoutExpired:
+                rhino.kill()
+        if screen:
+            stop(screen)
 
     if results.exists():
         r = json.loads(results.read_text())
