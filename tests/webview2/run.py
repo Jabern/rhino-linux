@@ -8,7 +8,7 @@ the desktop is left alone, and screenshots Rhino's own web panels.
 PREFIX should be a test copy of a Rhino prefix: Rhino is started in it and stopped
 with wineserver -k at the end. Exits 0 when every test passed.
 """
-import argparse, json, os, shutil, signal, subprocess, sys, time
+import argparse, json, os, re, shutil, signal, subprocess, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -36,6 +36,9 @@ def add_startup_command(prefix, version, command):
     original = f.read_bytes()
     text = original.decode("utf-8-sig")
     nl = "\r\n" if "\r\n" in text else "\n"
+    # a run that was killed leaves its command behind: then every start would run the tests
+    text = re.sub(r"[ \t]*<entry key=\"StartupCommands\">[^<]*rhino_wv2_tests\.py</entry>\r?\n", "", text)
+    original = (b"\xef\xbb\xbf" if original.startswith(b"\xef\xbb\xbf") else b"") + text.encode("utf-8")
     entry = '<entry key="StartupCommands">%s</entry>' % command.replace("&", "&amp;").replace("<", "&lt;")
     if '<child key="General">' in text:
         text = text.replace('<child key="General">', '<child key="General">' + nl + '        ' + entry, 1)
@@ -237,6 +240,10 @@ def main():
     # in a way Rhino doesn't parse, and Rhino 9's command autocomplete loses typed keys.
     # Rhino 9 has no RunPythonScript; its script editor runs a file.
     run_cmd = ("_-RunPythonScript " if a.version == "8" else "_-ScriptEditor _Run ") + SCRIPT
+    def stopped(*_):  # "timeout" sends SIGTERM twice; still put the settings back and end the screen
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        sys.exit(143)
+    signal.signal(signal.SIGTERM, stopped)
     settings_file, settings_text = add_startup_command(prefix, a.version, run_cmd)
     crash = list(prefix.glob("drive_c/users/*/Desktop/RhinoDotNetCrash.txt"))
     crash_before = {str(c): c.stat().st_mtime for c in crash}
