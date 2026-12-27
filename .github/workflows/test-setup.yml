@@ -50,6 +50,7 @@ jobs:
           bash tests/unit/test_crash_watch.sh
           bash tests/unit/test_wine_env.sh
           bash tests/unit/test_update_notice.sh
+          bash tests/unit/test_help_zone.sh
           python3 tests/unit/test_uninstall.py
           python3 tests/unit/test_broker_join.py
 
