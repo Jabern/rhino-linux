@@ -168,7 +168,16 @@ def start_screen(out):
                      '{ echo "DISPLAY=$DISPLAY"; echo "XAUTHORITY=$XAUTHORITY"; } > "$1.tmp" && mv "$1.tmp" "$1"\n'
                      'exec sleep infinity\n')
     inner.chmod(0o755)
+    # links that Rhino opens go to xdg-open, and from there to the browser on the user's own
+    # desktop: a stand-in, first in PATH, notes the address in opened-links.txt instead
+    bindir = out / "bin"
+    bindir.mkdir(exist_ok=True)
+    opener = bindir / "xdg-open"
+    opener.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "' + str(out / "opened-links.txt") + '"\n')
+    opener.chmod(0o755)
+    path = str(bindir) + os.pathsep + os.environ.get("PATH", os.defpath)
     env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY")}
+    env["PATH"] = path
     log = open(out / "mutter.log", "wb")
     # a bus that starts no services: a second xdg-document-portal would take over the
     # desktop's /run/user/N/doc and remove it at the end, and then no Flatpak app starts
@@ -184,7 +193,7 @@ def start_screen(out):
     try:
         for _ in range(60):
             if envfile.exists():
-                return proc, dict(l.split("=", 1) for l in envfile.read_text().split())
+                return proc, dict((l.split("=", 1) for l in envfile.read_text().split()), PATH=path)
             time.sleep(0.5)
     except BaseException:
         stop(proc)
