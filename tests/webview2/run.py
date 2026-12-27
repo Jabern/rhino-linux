@@ -165,7 +165,8 @@ def start_screen(out):
     envfile.unlink(missing_ok=True)
     inner = out / "screen-inner.sh"
     inner.write_text('#!/bin/sh\nxdpyinfo >/dev/null 2>&1\n'
-                     '{ echo "DISPLAY=$DISPLAY"; echo "XAUTHORITY=$XAUTHORITY"; } > "$1.tmp" && mv "$1.tmp" "$1"\n'
+                     '{ echo "DISPLAY=$DISPLAY"; echo "XAUTHORITY=$XAUTHORITY"; '
+                     'echo "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS"; } > "$1.tmp" && mv "$1.tmp" "$1"\n'
                      'exec sleep infinity\n')
     inner.chmod(0o755)
     # links that Rhino opens go to xdg-open (mail: xdg-email), and from there to the browser on the user's own
@@ -180,7 +181,8 @@ def start_screen(out):
     env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY")}
     env["PATH"] = path
     log = open(out / "mutter.log", "wb")
-    # a bus that starts no services: a second xdg-document-portal would take over the
+    # Rhino gets this screen's own bus too, or it could reach the desktop's programs over the user's;
+    # it starts no services: a second xdg-document-portal would take over the
     # desktop's /run/user/N/doc and remove it at the end, and then no Flatpak app starts
     conf = out / "bus.conf"
     conf.write_text('<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" '
@@ -247,6 +249,8 @@ def main():
     ap.add_argument("--start-timeout", type=int, default=180,
                     help="seconds for the test script to start after the command is typed")
     a = ap.parse_args()
+    if a.wine:
+        a.wine = os.path.abspath(a.wine)  # the launcher starts it from Rhino's own folder
 
     if subprocess.run(["pgrep", "-x", "Rhino.exe"], capture_output=True).returncode == 0:
         sys.exit("a Rhino is already running; close it first (never two Rhinos at once)")
