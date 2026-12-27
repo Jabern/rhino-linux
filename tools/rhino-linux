@@ -559,6 +559,22 @@ if ! grep -qF 'msedgewebview2.exe\\Direct3D]' "$WINEPREFIX/user.reg" 2>/dev/null
         /v renderer /d vulkan /f >/dev/null 2>&1 || true
 fi
 
+# Rhino 7's Help panel shows web pages in Wine's Internet Explorer control, which holds up
+# Rhino's window (no clicks, no keys) while it loads a page's scripts and runs them in
+# Wine's own script engine: 3 to 17 s for one Help page, a minute on a slow line. For
+# sites in the "restricted" zone (4) Wine leaves the scripts to Gecko, its browser engine,
+# which loads them without holding up the window and runs them faster. Help opens
+# www.rhino3d.com, which sends it on to docs.mcneel.com: it needs both. A site that has a
+# value of its own keeps it (3, the internet zone, turns this off).
+if [ "$RHINO_MAJOR" = 7 ]; then
+    zones='Software\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\Domains'
+    for site in 'rhino3d.com\www' 'mcneel.com\docs'; do
+        key="$zones\\$site"
+        grep -qiF "[${key//\\/\\\\}]" "$WINEPREFIX/user.reg" 2>/dev/null ||
+            WINEDEBUG=-all "$WINE_BIN" reg add "HKCU\\$key" /v https /t REG_DWORD /d 4 /f >/dev/null 2>&1 || true
+    done
+fi
+
 # windows-fonts.reg was ASCII with a Unicode header until 1.5, so regedit read
 # its REG_MULTI_SZ font links as ANSI and stored each character as a string of
 # its own: every Wine process then looked up some 2,400 one-letter font files.
