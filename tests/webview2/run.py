@@ -77,6 +77,8 @@ def send_input(env, ready, out):
                 subprocess.run(["xdotool", *a], env=env, capture_output=True, timeout=15)
             except subprocess.TimeoutExpired:
                 sent.setdefault("timeouts", []).append(a[0])
+        if want.get("probe"):  # X gives keys to the window under the pointer: over a page they must get past it
+            xd("mousemove", "--sync", *map(str, want["probe"]))
         for _ in range(3):  # mutter sometimes takes the focus before the key; one "w" must arrive
             xd("windowactivate", "--sync", wid)
             time.sleep(0.3)
