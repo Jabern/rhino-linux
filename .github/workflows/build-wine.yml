@@ -37,8 +37,8 @@ jobs:
     env:
       # WebView2-Linux, the default browser of Rhino 8 and 9's web panels
       # (RHINO_WEBVIEW in tools/rhino-linux): its release add-on, pinned by checksum
-      WEBVIEW2_LINUX_VERSION: v0.5
-      WEBVIEW2_LINUX_SHA256: ba70478e720c2d410e2a25683e1bd137107017f19bbcdc17af4be9eede9dbf4d
+      WEBVIEW2_LINUX_VERSION: v0.6
+      WEBVIEW2_LINUX_SHA256: 2c4817dda187291ae9f8cddf684c0bc73a647772c5c0630d4ad428f0ed6b4fca
 
     steps:
       - name: Check out repository
