@@ -138,7 +138,8 @@ def _():
     t0 = time.time()
     b[0].go("https://www.rhino3d.com/", 60)
     title = b[0].wv.DocumentTitle
-    assert title, "empty title"
+    # a page without a title has its address as title, in small letters
+    assert title and "Rhino" in title, "not the page's title: %r" % title
     return "%r in %.1f s" % (title, time.time() - t0)
 
 

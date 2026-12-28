@@ -100,6 +100,12 @@ Windows environment, so they never interfere, and each can be repaired or remove
 on its own. Rhino 7 runs on Microsoft's .NET Framework 4.8, which makes its first
 installation take 30 to 60 minutes.
 
+In Rhino 7, web pages from `www.rhino3d.com` and `docs.mcneel.com` run their
+scripts in Wine's browser engine, so the Help panel no longer holds up Rhino while
+it loads. To turn that off, set `https` to `3` for both sites under
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\Domains`
+in Rhino 7's registry.
+
 ## Settings
 
 The app's home page has a few settings. Each one also works as a variable when
