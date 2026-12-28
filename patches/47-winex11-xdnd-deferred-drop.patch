@@ -1,0 +1,150 @@
+From: dguedry (vstenv)
+Subject: [PATCH] winex11: Run XDND drops from the message loop
+
+A program that asks a question in a dialog from inside IDropTarget::Drop
+hung the whole interaction. Grasshopper 1.0.0009 does this when a .gh file
+with missing plug-ins is dropped on its canvas: it opens the "Unrecognized
+Objects" dialog from inside Canvas_DragDrop. X11DRV_ProcessEvents() does
+not process nested events (current_event is set, so mask = 0), so the
+dialog's message loop received no mouse or keyboard input from X, and
+MsgWaitForMultipleObjectsEx(timeout=0) busy-waited on the undrained
+QS_DRIVER queue bit until the next timer message.
+
+Queue the drop instead: the XdndDrop handler posts the driver message
+WM_X11DRV_XDND_DROP and the message loop runs drag_drop_drop() after the
+event handler has returned. For a copy or link drop, XdndFinished is also
+sent right away with the effect the target accepted at the last
+XdndPosition: the data was imported when the drag entered, and the source
+holds its drag until it gets the answer. A move still waits for the
+result, because the source deletes what it moved as soon as it sees
+XdndFinished.
+
+Adapted from the vstenv patch winex11-xdnd-deferred-drop-11.17.patch
+(Cubase 14's import options dialog) to Wine 12.0-rc1 and this tree.
+---
+--- a/dlls/winex11.drv/event.c
++++ b/dlls/winex11.drv/event.c
+@@ -1648,6 +1648,10 @@
+ }
+ 
+ 
++/* The drop effect answered to the last XdndPosition: what the target accepted,
++ * which XdndDrop reports back to the source in XdndFinished. */
++static UINT xdnd_last_effect;
++
+ static void handle_xdnd_position_event( HWND hwnd, XClientMessageEvent *event )
+ {
+     XClientMessageEvent e;
+@@ -1657,6 +1661,7 @@
+     point = root_to_virtual_screen( event->data.l[2] >> 16, event->data.l[2] & 0xFFFF );
+     effect = xdnd_action_to_drop_effect( event->data.l[4] );
+     effect = drag_drop_drag( hwnd, point, effect );
++    xdnd_last_effect = effect;
+ 
+     TRACE( "actionRequested(%ld) chosen(0x%x) at x(%d),y(%d)\n",
+            event->data.l[4], effect, point.x, point.y );
+@@ -1679,24 +1684,63 @@
+ }
+ 
+ 
+-static void handle_xdnd_drop_event( HWND hwnd, XClientMessageEvent *event )
++/* A drop that is waiting for the message loop, see handle_xdnd_drop_event(). */
++static struct
+ {
+-    XClientMessageEvent e;
+-    UINT effect;
++    Display *display;
++    Window source;      /* the window that started the drag, which gets XdndFinished */
++    Window target;      /* our X window the drop was sent to */
++    BOOL finished;      /* XdndFinished already sent */
++} xdnd_pending_drop;
+ 
+-    effect = drag_drop_drop( hwnd );
++static void send_xdnd_finished( UINT effect )
++{
++    XClientMessageEvent e;
+ 
+-    /* Tell the target we are finished. */
+     memset( &e, 0, sizeof(e) );
+     e.type = ClientMessage;
+-    e.display = event->display;
+-    e.window = event->data.l[0];
++    e.display = xdnd_pending_drop.display;
++    e.window = xdnd_pending_drop.source;
+     e.message_type = x11drv_atom(XdndFinished);
+     e.format = 32;
+-    e.data.l[0] = event->window;
++    e.data.l[0] = xdnd_pending_drop.target;
+     e.data.l[1] = !!effect;
+     e.data.l[2] = drop_effect_to_xdnd_action( effect );
+-    XSendEvent( event->display, event->data.l[0], False, NoEventMask, (XEvent *)&e );
++    XSendEvent( e.display, e.window, False, NoEventMask, (XEvent *)&e );
++    XFlush( e.display );
++    xdnd_pending_drop.finished = TRUE;
++}
++
++/* IDropTarget::Drop may not return for a long time: a program can ask a
++ * question in a dialog from inside it (Grasshopper's unrecognized objects
++ * dialog, Cubase's import options).  Called from the X event handler it
++ * would block the whole driver, because X11DRV_ProcessEvents() does not
++ * process nested events: the dialog's own message loop would get no mouse
++ * or keyboard input from X, and MsgWaitForMultipleObjectsEx(timeout=0)
++ * would busy-wait on the undrained QS_DRIVER bit.  So the drop is only
++ * queued here, and runs from the message loop (x11drv_xdnd_deferred_drop).
++ * The data was imported when the drag entered, so a copy or link drop can
++ * also be finished now with the effect the target accepted, which lets the
++ * source release its pointer grab.  A move waits for the result: the source
++ * deletes what it moved as soon as it sees the answer. */
++static void handle_xdnd_drop_event( HWND hwnd, XClientMessageEvent *event )
++{
++    UINT effect = xdnd_last_effect;
++
++    TRACE( "XdndDrop: accepted effect %#x, queueing the drop\n", effect );
++    xdnd_pending_drop.display = event->display;
++    xdnd_pending_drop.source = event->data.l[0];
++    xdnd_pending_drop.target = event->window;
++    xdnd_pending_drop.finished = FALSE;
++    if (effect && !(effect & DROPEFFECT_MOVE)) send_xdnd_finished( effect );
++    NtUserPostMessage( hwnd, WM_X11DRV_XDND_DROP, 0, 0 );
++}
++
++void x11drv_xdnd_deferred_drop( HWND hwnd )
++{
++    UINT effect = drag_drop_drop( hwnd );
++
++    if (!xdnd_pending_drop.finished) send_xdnd_finished( effect );
+ }
+ 
+ 
+--- a/dlls/winex11.drv/window.c
++++ b/dlls/winex11.drv/window.c
+@@ -4037,6 +4037,9 @@
+     case WM_X11DRV_ADD_TAB:
+         taskbar_add_tab( hwnd );
+         return 0;
++    case WM_X11DRV_XDND_DROP:
++        x11drv_xdnd_deferred_drop( hwnd );
++        return 0;
+     default:
+         FIXME( "got window msg %x hwnd %p wp %lx lp %lx\n", msg, hwnd, (long)wp, lp );
+         return 0;
+--- a/dlls/winex11.drv/x11drv.h
++++ b/dlls/winex11.drv/x11drv.h
+@@ -645,7 +645,8 @@
+     WM_X11DRV_UPDATE_CLIPBOARD = WM_WINE_FIRST_DRIVER_MSG,
+     WM_X11DRV_SET_WIN_REGION,
+     WM_X11DRV_DELETE_TAB,
+-    WM_X11DRV_ADD_TAB
++    WM_X11DRV_ADD_TAB,
++    WM_X11DRV_XDND_DROP,
+ };
+ 
+ /* _NET_WM_STATE properties that we keep track of */
+@@ -792,6 +793,7 @@
+ extern void x11drv_init_keyboard( Display *display );
+ extern void x11drv_init_mouse( Display *display );
+ extern BOOL X11DRV_ProcessEvents( DWORD mask );
++extern void x11drv_xdnd_deferred_drop( HWND hwnd );
+ 
+ typedef int (*x11drv_error_callback)( Display *display, XErrorEvent *event, void *arg );
+ 
