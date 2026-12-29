@@ -279,9 +279,13 @@ Then pick the GPU under **Tools › Options › Rhino Render**, in **Device sett
 ## What the patches do
 
 Stock Wine crashes, shows blank panels or misplaces windows with Rhino. This
-project keeps 46 patches for Wine 12.0-rc1 (in [`patches/`](patches)), one per
+project keeps 50 patches for Wine 12.0-rc1 (in [`patches/`](patches)), one per
 feature they fix:
 
+- **Grasshopper canvas**: curved wires, the left edge of components and panels,
+  rounded corners, round and triangular dash caps and compound (list and tree)
+  wires are drawn as on Windows with Wine's built-in GDI+, with no native
+  `gdiplus.dll` needed.
 - **Stability and speed**: `std::system_error`, a Vulkan
   acquire that can't freeze Rhino, faster start (Rhino 8 ready in about 6 s
   instead of 12.6 s), Rhino 7's Technical display mode (its first frame in 54 s

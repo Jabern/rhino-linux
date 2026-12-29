@@ -1,0 +1,178 @@
+diff --git a/dlls/gdiplus/graphicspath.c b/dlls/gdiplus/graphicspath.c
+--- a/dlls/gdiplus/graphicspath.c
++++ b/dlls/gdiplus/graphicspath.c
+@@ -2033,11 +2033,66 @@
+         endpoint->Y + bevel_dy, PathPointTypeLine);
+ }
+ 
++/* Adds a round join on the outside of a corner.  GDI+ approximates the arc
++ * with one cubic Bezier per 90 degrees at most, and keeps the inside of the
++ * corner as a bevel. */
++static void add_round_join(const GpPointF *p1, const GpPointF *p2, const GpPointF *p3,
++    REAL pen_width, path_list_node_t **last_point)
++{
++    REAL dx0 = p2->X - p1->X, dy0 = p2->Y - p1->Y;
++    REAL dx1 = p3->X - p2->X, dy1 = p3->Y - p2->Y;
++    REAL len0 = hypotf(dx0, dy0), len1 = hypotf(dx1, dy1);
++    REAL cross = dx0 * dy1 - dy0 * dx1, dot = dx0 * dx1 + dy0 * dy1;
++    REAL radius = pen_width / 2.0f, sweep, step, tangent, angle;
++    INT segments, i;
++
++    if (len0 == 0.0f || len1 == 0.0f || radius == 0.0f)
++    {
++        add_bevel_point(p2, p1, pen_width, 1, last_point);
++        add_bevel_point(p2, p3, pen_width, 0, last_point);
++        return;
++    }
++
++    if (cross <= 0.0f)
++    {
++        add_bevel_point(p2, p1, pen_width, 1, last_point);
++        add_bevel_point(p2, p3, pen_width, 0, last_point);
++        return;
++    }
++
++    sweep = atan2f(cross, dot);
++    segments = max(1, (INT)ceilf(sweep / ((REAL)M_PI / 2.0f) - 1e-6f));
++    step = sweep / segments;
++    tangent = 4.0f / 3.0f * tanf(step / 4.0f) * radius;
++
++    angle = atan2f(-dx0 / len0, dy0 / len0);
++    *last_point = add_path_list_node(*last_point,
++        p2->X + radius * cosf(angle), p2->Y + radius * sinf(angle), PathPointTypeLine);
++
++    for (i = 0; i < segments; i++)
++    {
++        REAL angle0 = angle + step * i, angle1 = angle0 + step;
++        REAL start_x = p2->X + radius * cosf(angle0), start_y = p2->Y + radius * sinf(angle0);
++        REAL end_x = p2->X + radius * cosf(angle1), end_y = p2->Y + radius * sinf(angle1);
++
++        *last_point = add_path_list_node(*last_point,
++            start_x - tangent * sinf(angle0), start_y + tangent * cosf(angle0),
++            PathPointTypeBezier);
++        *last_point = add_path_list_node(*last_point,
++            end_x + tangent * sinf(angle1), end_y - tangent * cosf(angle1),
++            PathPointTypeBezier);
++        *last_point = add_path_list_node(*last_point, end_x, end_y, PathPointTypeBezier);
++    }
++}
++
+ static void widen_joint(const GpPointF *p1, const GpPointF *p2, const GpPointF *p3,
+     GpPen* pen, REAL pen_width, path_list_node_t **last_point)
+ {
+     switch (pen->join)
+     {
++    case LineJoinRound:
++        add_round_join(p1, p2, p3, pen_width, last_point);
++        break;
+     case LineJoinMiter:
+     case LineJoinMiterClipped:
+         if ((p2->X - p1->X) * (p3->Y - p1->Y) > (p2->Y - p1->Y) * (p3->X - p1->X))
+@@ -2772,9 +2827,6 @@
+         if (pen->dashcap != DashCapFlat)
+             FIXME("unimplemented dash cap %d\n", pen->dashcap);
+ 
+-        if (pen->join == LineJoinRound)
+-            FIXME("unimplemented line join %d\n", pen->join);
+-
+         if (pen->align != PenAlignmentCenter)
+             FIXME("unimplemented pen alignment %d\n", pen->align);
+ 
+diff --git a/dlls/gdiplus/tests/graphicspath.c b/dlls/gdiplus/tests/graphicspath.c
+--- a/dlls/gdiplus/tests/graphicspath.c
++++ b/dlls/gdiplus/tests/graphicspath.c
+@@ -1783,6 +1783,86 @@
+     GdipDeletePath(path);
+ }
+ 
++static path_test_t widenline_round_join_path[] = {
++    {38.1430, 75.3576, PathPointTypeStart, 0, 0},
++    {138.1430, 35.3576, PathPointTypeLine, 0, 0},
++    {139.3351, 34.8808, PathPointTypeBezier, 0, 0},
++    {140.6649, 34.8808, PathPointTypeBezier, 0, 0},
++    {141.8569, 35.3576, PathPointTypeBezier, 0, 0},
++    {241.8569, 75.3576, PathPointTypeLine, 0, 0},
++    {238.1430, 75.3576, PathPointTypeLine, 0, 0},
++    {338.1430, 35.3576, PathPointTypeLine, 0, 0},
++    {341.8569, 44.6424, PathPointTypeLine, 0, 0},
++    {241.8569, 84.6424, PathPointTypeLine, 0, 0},
++    {240.6649, 85.1192, PathPointTypeBezier, 0, 0},
++    {239.3351, 85.1192, PathPointTypeBezier, 0, 0},
++    {238.1430, 84.6424, PathPointTypeBezier, 0, 0},
++    {138.1430, 44.6424, PathPointTypeLine, 0, 0},
++    {141.8569, 44.6424, PathPointTypeLine, 0, 0},
++    {41.8570, 84.6424, PathPointTypeLine | PathPointTypeCloseSubpath, 0, 0},
++};
++
++static path_test_t widenline_round_join_triangle_path[] = {
++    {-3.5355, 3.5355, PathPointTypeStart, 0, 0},
++    {-4.9655, 2.1055, PathPointTypeBezier, 0, 0},
++    {-5.3933, -0.0450, PathPointTypeBezier, 0, 0},
++    {-4.6194, -1.9134, PathPointTypeBezier, 0, 0},
++    {-3.8455, -3.7818, PathPointTypeBezier, 0, 0},
++    {-2.0223, -5.0000, PathPointTypeBezier, 0, 0},
++    {0.0000, -5.0000, PathPointTypeBezier, 0, 0},
++    {100.0000, -5.0000, PathPointTypeLine, 0, 0},
++    {102.0223, -5.0000, PathPointTypeBezier, 0, 0},
++    {103.8455, -3.7818, PathPointTypeBezier, 0, 0},
++    {104.6194, -1.9134, PathPointTypeBezier, 0, 0},
++    {105.3933, -0.0450, PathPointTypeBezier, 0, 0},
++    {104.9655, 2.1055, PathPointTypeBezier, 0, 0},
++    {103.5355, 3.5355, PathPointTypeBezier, 0, 0},
++    {53.5355, 53.5355, PathPointTypeLine, 0, 0},
++    {51.5829, 55.4882, PathPointTypeBezier, 0, 0},
++    {48.4171, 55.4882, PathPointTypeBezier, 0, 0},
++    {46.4645, 53.5355, PathPointTypeBezier | PathPointTypeCloseSubpath, 0, 0},
++    {53.5355, 46.4645, PathPointTypeStart, 0, 0},
++    {46.4645, 46.4645, PathPointTypeLine, 0, 0},
++    {96.4645, -3.5355, PathPointTypeLine, 0, 0},
++    {100.0000, 5.0000, PathPointTypeLine, 0, 0},
++    {0.0000, 5.0000, PathPointTypeLine, 0, 0},
++    {3.5355, -3.5355, PathPointTypeLine | PathPointTypeCloseSubpath, 0, 0},
++};
++
++static void test_widen_round_join(void)
++{
++    GpStatus status;
++    GpPath *path;
++    GpPen *pen;
++    PointF triangle[3] = { {0.0, 0.0}, {100.0, 0.0}, {50.0, 50.0} };
++
++    status = GdipCreatePath(FillModeWinding, &path);
++    expect(Ok, status);
++    status = GdipAddPathLine(path, 40.0, 80.0, 140.0, 40.0);
++    expect(Ok, status);
++    status = GdipAddPathLine(path, 240.0, 80.0, 340.0, 40.0);
++    expect(Ok, status);
++    status = GdipCreatePen1(0xff000000, 10.0, UnitPixel, &pen);
++    expect(Ok, status);
++    status = GdipSetPenLineJoin(pen, LineJoinRound);
++    expect(Ok, status);
++    status = GdipWidenPath(path, pen, NULL, FlatnessDefault);
++    expect(Ok, status);
++    ok_path_fudge(path, widenline_round_join_path, ARRAY_SIZE(widenline_round_join_path), FALSE, 0.001);
++    GdipDeletePath(path);
++
++    status = GdipCreatePath(FillModeWinding, &path);
++    expect(Ok, status);
++    status = GdipAddPathPolygon(path, triangle, 3);
++    expect(Ok, status);
++    status = GdipWidenPath(path, pen, NULL, FlatnessDefault);
++    expect(Ok, status);
++    ok_path_fudge(path, widenline_round_join_triangle_path, ARRAY_SIZE(widenline_round_join_triangle_path), FALSE, 0.001);
++
++    GdipDeletePen(pen);
++    GdipDeletePath(path);
++}
++
+ static void test_widen(void)
+ {
+     GpStatus status;
+@@ -2671,6 +2751,7 @@
+     test_flatten_degenerate();
+     test_warp_path();
+     test_widen();
++    test_widen_round_join();
+     test_widen_cap();
+     test_isvisible();
+     test_is_outline_visible_path_point();

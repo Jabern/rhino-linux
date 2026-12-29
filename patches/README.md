@@ -1,6 +1,6 @@
 # Wine Patches for Rhinoceros on Linux
 
-This directory contains 46 topic patches for Wine 12.0-rc1 that make **McNeel Rhinoceros** run on Linux under X11 / Xwayland: viewports, WebView2 panels, Cloud Zoo sign-in, menus and window management. Patches that fix the same feature are kept as one patch. [docs/patches.md](../docs/patches.md) explains each patch and records which patches upstream Wine has replaced.
+This directory contains 50 topic patches for Wine 12.0-rc1 that make **McNeel Rhinoceros** run on Linux under X11 / Xwayland: viewports, WebView2 panels, Cloud Zoo sign-in, menus and window management. Patches that fix the same feature are kept as one patch. [docs/patches.md](../docs/patches.md) explains each patch and records which patches upstream Wine has replaced.
 
 ---
 
@@ -54,6 +54,10 @@ This directory contains 46 topic patches for Wine 12.0-rc1 that make **McNeel Rh
 | **45** | `45-comctl32-listview-subitem-clicks.patch` | `comctl32` | Rhino 7: the visibility, lock and color icons in the layer popup can be clicked. The hit test missed columns shown left of the list's first column. |
 | **46** | `46-dwrite-natural-text.patch` | `dwrite` | WPF text: letters no longer run together (outlines at quarter pixels instead of Tahoma's pixel letters), and windows that mix aliased and smooth text no longer crash Rhino. |
 | **47** | `47-winex11-xdnd-deferred-drop.patch` | `winex11.drv` | XDND drops run from the message loop instead of inside the X event handler: a dialog opened from `IDropTarget::Drop` (Grasshopper's Unrecognized Objects) gets X input and does not freeze the UI. |
+| **48** | `48-gdiplus-close-path-figures.patch` | `gdiplus` | `CloseAllFigures` closes the last figure too, so the left edge of Grasshopper component capsules and panels is drawn. |
+| **49** | `49-gdiplus-round-line-joins.patch` | `gdiplus` | Round line joins are rounded on the outside of corners instead of bevelled: Grasshopper capsule corners. |
+| **50** | `50-gdiplus-dash-caps.patch` | `gdiplus` | Round and triangular dash caps follow GDI+'s dash shortening and dot behaviour: dashed Grasshopper wires. |
+| **51** | `51-gdiplus-compound-pens.patch` | `gdiplus` | Compound pens are drawn as separate bands with joins, caps and dashes: Grasshopper list and tree wires. |
 
 ---
 

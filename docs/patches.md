@@ -1,6 +1,6 @@
 # Wine Patches Reference
 
-This repository keeps 46 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
+This repository keeps 50 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
 
 Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they follow up, and removed eight patches that had no effect for Rhino or worked against Windows' behavior: see [Removed in 1.5.11](#removed-in-1511) and [Old numbers](#old-numbers).
 
@@ -56,6 +56,10 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 | 45 | [`45-comctl32-listview-subitem-clicks`](../patches/45-comctl32-listview-subitem-clicks.patch) | `comctl32` | The icons in Rhino 7's layer popup can be clicked |
 | 46 | [`46-dwrite-natural-text`](../patches/46-dwrite-natural-text.patch) | `dwrite` | Letters in WPF panels don't run together, and mixed text modes don't crash Rhino |
 | 47 | [`47-winex11-xdnd-deferred-drop`](../patches/47-winex11-xdnd-deferred-drop.patch) | `winex11.drv` | Drag-and-drop dialogs (Grasshopper's Unrecognized Objects) stay responsive |
+| 48 | [`48-gdiplus-close-path-figures`](../patches/48-gdiplus-close-path-figures.patch) | `gdiplus` | The left edge of Grasshopper's component capsules is drawn |
+| 49 | [`49-gdiplus-round-line-joins`](../patches/49-gdiplus-round-line-joins.patch) | `gdiplus` | Round line joins are round, not bevelled |
+| 50 | [`50-gdiplus-dash-caps`](../patches/50-gdiplus-dash-caps.patch) | `gdiplus` | Round and triangular dash caps on dashed wires |
+| 51 | [`51-gdiplus-compound-pens`](../patches/51-gdiplus-compound-pens.patch) | `gdiplus` | Grasshopper list and tree wires keep their parallel bands |
 
 ---
 
@@ -367,6 +371,30 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 - **Problem**: `handle_xdnd_drop_event()` called `drag_drop_drop()` (and so `IDropTarget::Drop`) from inside the X11 event handler, with `current_event` set. `X11DRV_ProcessEvents()` then sets `mask = 0` ("don't process nested events") and returns FALSE. When the drop target opened a modal dialog from Drop, the dialog's own message loop received no X mouse or keyboard input, while every `MsgWaitForMultipleObjectsEx(0, NULL, 0, ...)` (WPF `Dispatcher.IsInputPending` in Rhino 9) busy-waited on the still-set `QS_DRIVER` queue bit. Dropping a `.gh` with missing plug-ins on Grasshopper's canvas therefore opened Unrecognized Objects at 99 % of one core and left the dialog unclickable; Ctrl+O did not reproduce it because it did not run inside an X event handler.
 - **Fix**: `handle_xdnd_drop_event()` records the drop and posts `WM_X11DRV_XDND_DROP`; `x11drv_xdnd_deferred_drop()` runs `drag_drop_drop()` from the X11 driver's window-message handler in the normal message loop, after the X event handler has returned. For a copy or link drop, `XdndFinished` is sent immediately with the effect accepted at the last XdndPosition, so the source releases its drag instead of waiting for Drop to return; a move waits for the result.
 - **Checked**: Rhino 9.2.26342.13001 with upstream launcher v1.5.73 and a Wine 12.0-rc1 runtime built with patches 02–47: XDND drop of `W1-FukasMilano.gh` (missing Stageloom and NGon_RH8) onto the Grasshopper canvas now sends XdndFinished in 10 ms, opens Unrecognized Objects at ~30 % of one core (down from 99 %), and the file opens when the dialog is closed by a real Win32 mouse click (100 ms) or by an X11 `WM_DELETE_WINDOW` ClientMessage sent while the dialog is open (100 ms); CPU settles to ~1–2 % after closing. Before the patch the same drop left the UI thread at 99 % with the dialog open and X input not processed. Not tested on Windows; the failure and fix are in Wine's X11 driver, and Windows does not run `IDropTarget::Drop` under X11's `current_event` guard.
+
+### Patch 48: The Last Figure in `CloseAllFigures`
+- **Subsystem**: `dlls/gdiplus/graphicspath.c`, with tests
+- **Problem**: `GraphicsPath.CloseAllFigures` calls `GdipClosePathFigures`, which set `PathPointTypeCloseSubpath` on every subpath except the last. The closing segment of a figure was therefore not stroked. Grasshopper builds each component capsule, panel and text box as a rounded figure closed this way, so the left edge of every capsule was missing.
+- **Fix**: close the last point of the path as well, as `GdipClosePathFigure` already does for one figure. Empty paths stay empty.
+- **Checked**: the widened capsules in the native-vs-Wine canvas probe have their left edge (pixel diff max 37/255, mean 0.006); Wine's `graphicspath` tests pass with new cases for one, two and zero figures.
+
+### Patch 49: Round Line Joins
+- **Subsystem**: `dlls/gdiplus/graphicspath.c`, with tests
+- **Problem**: `GdipWidenPath` logged `unimplemented line join 2` and drew every `LineJoinRound` corner as a bevel. Grasshopper uses round joins on component capsules.
+- **Fix**: on the outside of a corner, emit the circular arc as cubic Beziers of at most 90 degrees each (GDI+ uses one cubic for a 43-degree corner and two for a 135-degree corner); the inside of the corner stays a bevel, matching GDI+.
+- **Checked**: `GdipWidenPath` outlines of an open polyline and a closed triangle match Microsoft's `gdiplus.dll` point for point within 0.001. Wine's `graphicspath` tests pass, including the new round-join cases; the `joins` canvas scene stays within 13/255 per pixel (mean 0.046).
+
+### Patch 50: Round and Triangular Dash Caps
+- **Subsystem**: `dlls/gdiplus/graphicspath.c`, with tests
+- **Problem**: `GdipWidenPath` added flat ends to every dash. Grasshopper draws tree wires with a custom dash pattern and `DashCapRound`, so its dashes had square ends and wrong visible lengths.
+- **Fix**: when the dash cap is round or triangular, shorten each full dash at its far end by the pen width and widen it with caps of that kind, as GDI+ does. A dash no longer than the pen width becomes a dot of the pen width; the first dash keeps the line's start cap, a dash cut by the end of the path keeps the line's end cap, and flat dash caps take the old path unchanged.
+- **Checked**: dash and gap positions match Microsoft's `gdiplus.dll` for custom patterns `{3, 0.5}`, `{0.5, 2}`, `{1, 1}`, `{2, 1}` and `{1.1, 2}` at widths 5, 10 and 20, for whole dashes, a line ending inside a dash (20, 25, 40, 50) and round/triangle caps. Wine's `graphicspath` tests pass, including the new dash-cap cases; the `tree` canvas scene (with patch 51) differs by at most 48/255 per pixel from Microsoft's DLL (mean 0.080).
+
+### Patch 51: Compound Pens
+- **Subsystem**: `dlls/gdiplus/graphicspath.c`, with tests; needs patches 49 and 50
+- **Problem**: `GdipWidenPath` logged `unimplemented pen compoundline ... Solid line will be drawn instead`. Grasshopper draws list and tree wires with `Pen.CompoundArray`, so the two parallel strands of a list wire and the bands of a tree wire collapsed into one thick solid wire.
+- **Fix**: each band is widened as its own region. On the outside of a corner a band's boundary follows the pen's join (miter, bevel or round); on the inside the offset edges meet in a miter, as GDI+ draws them. Round and triangular line caps are added as full-width cap shapes after the bands, square caps extend the bands, and dashes use the same shortened/dot rules as patch 50 with full-width dash caps. Closed figures are widened as opposite-orientation boundary loops per band.
+- **Checked**: straight, open, cornered, closed and dashed compound paths match Microsoft's `gdiplus.dll` outlines, including the round-join V, a closed rectangle, asymmetric and three-band arrays and round/triangle dash caps; pixel renders of the `list` and `tree` canvas scenes differ by at most 44 and 48 out of 255 (mean 0.087 and 0.080). Wine's `graphicspath` tests pass with the new compound cases (1367 tests, 0 failures); before the patch the simple compound line drew 4 points instead of 8 and the dashed tree line 12 instead of 59. In Rhino 9.2.26342.13001 / Grasshopper 1.0.0009, with the built-in GDI+ on a copy of the default prefix, the test definition showed complete component outlines, double list wires and round-capped dashed tree wires.
 
 ## Replaced in Wine 12.0-rc1
 
