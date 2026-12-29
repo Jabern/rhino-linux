@@ -1,6 +1,6 @@
 # Wine Patches Reference
 
-This repository keeps 45 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
+This repository keeps 49 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
 
 Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they follow up, and removed eight patches that had no effect for Rhino or worked against Windows' behavior: see [Removed in 1.5.11](#removed-in-1511) and [Old numbers](#old-numbers).
 
@@ -55,6 +55,10 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 | 44 | [`44-server-terminate-process-in-job`](../patches/44-server-terminate-process-in-job.patch) | `server` | `rhino-linux --stop` doesn't crash the wineserver, which lost the last settings and left a process behind |
 | 45 | [`45-comctl32-listview-subitem-clicks`](../patches/45-comctl32-listview-subitem-clicks.patch) | `comctl32` | The icons in Rhino 7's layer popup can be clicked |
 | 46 | [`46-dwrite-natural-text`](../patches/46-dwrite-natural-text.patch) | `dwrite` | Letters in WPF panels don't run together, and mixed text modes don't crash Rhino |
+| 47 | [`47-gdiplus-close-path-figures`](../patches/47-gdiplus-close-path-figures.patch) | `gdiplus` | The left edge of Grasshopper's component capsules is drawn |
+| 48 | [`48-gdiplus-round-line-joins`](../patches/48-gdiplus-round-line-joins.patch) | `gdiplus` | Round line joins are round, not bevelled |
+| 49 | [`49-gdiplus-dash-caps`](../patches/49-gdiplus-dash-caps.patch) | `gdiplus` | Round and triangular dash caps on dashed wires |
+| 50 | [`50-gdiplus-compound-pens`](../patches/50-gdiplus-compound-pens.patch) | `gdiplus` | Grasshopper list and tree wires keep their parallel bands |
 
 ---
 
@@ -359,6 +363,30 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 - **Problem**: two faults in how DirectWrite draws text. Letters ran together ("ou", "hn", "ti"): WPF's default text mode uses fractional letter widths, but Wine drew the pixel letters embedded in its Tahoma, cut off to whole pixels. And the glyph cache didn't tell aliased bitmaps from antialiased ones, which have another size: a WPF window with both kinds of text crashed Rhino 7.
 - **Fix**: glyphs are cached separately for aliased, antialiased and natural modes. The natural modes use the font's outlines (the embedded bitmap only for glyphs without an outline), placed at quarter pixels horizontally. The other modes look the same as before.
 - **Checked**: in Rhino 7.38, a script that draws WPF text in all modes crashed Rhino in 2 of 2 runs before, and in 0 of 6 after (3 of them before the quarter-pixel positions were added, 3 with the final patch). Labels drawn at 11 to 13 px no longer run together. Tabs and panel titles in Rhino 7 and 8 are drawn slightly softer; Rhino 9 looks the same. Wine's dwrite tests give the same results with and without the patch. Not checked: 32-bit programs, vertical subpixel positions (not done), small Asian fonts with embedded bitmaps, and the reporter's own Bella panel, whose labels already looked right here at a smaller size.
+
+### Patch 47: The Last Figure in `CloseAllFigures`
+- **Subsystem**: `dlls/gdiplus/graphicspath.c`, with tests
+- **Problem**: `GraphicsPath.CloseAllFigures` calls `GdipClosePathFigures`, which set `PathPointTypeCloseSubpath` on every subpath except the last. The closing segment of a figure was therefore not stroked. Grasshopper builds each component capsule, panel and text box as a rounded figure closed this way, so the left edge of every capsule was missing.
+- **Fix**: close the last point of the path as well, as `GdipClosePathFigure` already does for one figure. Empty paths stay empty.
+- **Checked**: the widened capsules in the native-vs-Wine canvas probe have their left edge (pixel diff max 37/255, mean 0.006); Wine's `graphicspath` tests pass with new cases for one, two and zero figures.
+
+### Patch 48: Round Line Joins
+- **Subsystem**: `dlls/gdiplus/graphicspath.c`, with tests
+- **Problem**: `GdipWidenPath` logged `unimplemented line join 2` and drew every `LineJoinRound` corner as a bevel. Grasshopper uses round joins on component capsules.
+- **Fix**: on the outside of a corner, emit the circular arc as cubic Beziers of at most 90 degrees each (GDI+ uses one cubic for a 43-degree corner and two for a 135-degree corner); the inside of the corner stays a bevel, matching GDI+.
+- **Checked**: `GdipWidenPath` outlines of an open polyline and a closed triangle match Microsoft's `gdiplus.dll` point for point within 0.001. Wine's `graphicspath` tests pass, including the new round-join cases; the `joins` canvas scene stays within 13/255 per pixel (mean 0.046).
+
+### Patch 49: Round and Triangular Dash Caps
+- **Subsystem**: `dlls/gdiplus/graphicspath.c`, with tests
+- **Problem**: `GdipWidenPath` added flat ends to every dash. Grasshopper draws tree wires with a custom dash pattern and `DashCapRound`, so its dashes had square ends and wrong visible lengths.
+- **Fix**: when the dash cap is round or triangular, shorten each full dash at its far end by the pen width and widen it with caps of that kind, as GDI+ does. A dash no longer than the pen width becomes a dot of the pen width; the first dash keeps the line's start cap, a dash cut by the end of the path keeps the line's end cap, and flat dash caps take the old path unchanged.
+- **Checked**: dash and gap positions match Microsoft's `gdiplus.dll` for custom patterns `{3, 0.5}`, `{0.5, 2}`, `{1, 1}`, `{2, 1}` and `{1.1, 2}` at widths 5, 10 and 20, for whole dashes, a line ending inside a dash (20, 25, 40, 50) and round/triangle caps. Wine's `graphicspath` tests pass, including the new dash-cap cases; the `tree` canvas scene (with patch 50) differs by at most 48/255 per pixel from Microsoft's DLL (mean 0.080).
+
+### Patch 50: Compound Pens
+- **Subsystem**: `dlls/gdiplus/graphicspath.c`, with tests; needs patches 48 and 49
+- **Problem**: `GdipWidenPath` logged `unimplemented pen compoundline ... Solid line will be drawn instead`. Grasshopper draws list and tree wires with `Pen.CompoundArray`, so the two parallel strands of a list wire and the bands of a tree wire collapsed into one thick solid wire.
+- **Fix**: each band is widened as its own region. On the outside of a corner a band's boundary follows the pen's join (miter, bevel or round); on the inside the offset edges meet in a miter, as GDI+ draws them. Round and triangular line caps are added as full-width cap shapes after the bands, square caps extend the bands, and dashes use the same shortened/dot rules as patch 49 with full-width dash caps. Closed figures are widened as opposite-orientation boundary loops per band.
+- **Checked**: straight, open, cornered, closed and dashed compound paths match Microsoft's `gdiplus.dll` outlines, including the round-join V, a closed rectangle, asymmetric and three-band arrays and round/triangle dash caps; pixel renders of the `list` and `tree` canvas scenes differ by at most 44 and 48 out of 255 (mean 0.087 and 0.080). Wine's `graphicspath` tests pass with the new compound cases (1367 tests, 0 failures); before the patch the simple compound line drew 4 points instead of 8 and the dashed tree line 12 instead of 59. In Rhino 9.2.26342.13001 / Grasshopper 1.0.0009, with the built-in GDI+ on a copy of the default prefix, the test definition showed complete component outlines, double list wires and round-capped dashed tree wires.
 
 ## Replaced in Wine 12.0-rc1
 

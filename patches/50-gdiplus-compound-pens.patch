@@ -1,0 +1,599 @@
+diff --git a/dlls/gdiplus/graphicspath.c b/dlls/gdiplus/graphicspath.c
+--- a/dlls/gdiplus/graphicspath.c
++++ b/dlls/gdiplus/graphicspath.c
+@@ -2856,6 +2856,450 @@
+     free(pts);
+ }
+ 
++static BOOL segment_frame(const GpPointF *a, const GpPointF *b, GpPointF *tangent,
++    GpPointF *normal)
++{
++    REAL dx = b->X - a->X, dy = b->Y - a->Y, len = hypotf(dx, dy);
++
++    if (len == 0.0f)
++        return FALSE;
++
++    tangent->X = dx / len;
++    tangent->Y = dy / len;
++    normal->X = -tangent->Y;
++    normal->Y = tangent->X;
++    return TRUE;
++}
++
++static BOOL offset_line_intersection(const GpPointF *a, GpPointF *ta,
++    const GpPointF *b, GpPointF *tb, GpPointF *out)
++{
++    REAL det = ta->X * tb->Y - ta->Y * tb->X;
++    GpPointF d;
++
++    if (fabsf(det) < 1e-6f)
++        return FALSE;
++
++    d.X = b->X - a->X;
++    d.Y = b->Y - a->Y;
++    *out = *a;
++    out->X += ta->X * (d.X * tb->Y - d.Y * tb->X) / det;
++    out->Y += ta->Y * (d.X * tb->Y - d.Y * tb->X) / det;
++    return TRUE;
++}
++
++/* Adds the points of one boundary of a compound pen's band at a corner.  The
++ * side outside the turn follows the pen's join; on the inside the two offset
++ * edges meet in a miter. */
++static void add_band_join(const GpPointF *p1, const GpPointF *p2, const GpPointF *p3,
++    GpPen *pen, REAL offset, path_list_node_t **last_point)
++{
++    GpPointF t0, n0, t1, n1, a, b, miter;
++    REAL cross, dot;
++
++    if (!segment_frame(p1, p2, &t0, &n0) || !segment_frame(p2, p3, &t1, &n1))
++    {
++        *last_point = add_path_list_node(*last_point, p2->X, p2->Y, PathPointTypeLine);
++        return;
++    }
++
++    a.X = p2->X + n0.X * offset; a.Y = p2->Y + n0.Y * offset;
++    b.X = p2->X + n1.X * offset; b.Y = p2->Y + n1.Y * offset;
++
++    if (fabsf(offset) < 1e-6f)
++    {
++        *last_point = add_path_list_node(*last_point, p2->X, p2->Y, PathPointTypeLine);
++        return;
++    }
++
++    cross = t0.X * t1.Y - t0.Y * t1.X;
++    dot = t0.X * t1.X + t0.Y * t1.Y;
++    if (fabsf(cross) < 1e-6f)
++    {
++        *last_point = add_path_list_node(*last_point, a.X, a.Y, PathPointTypeLine);
++        if (dot < 0.0f)
++            *last_point = add_path_list_node(*last_point, b.X, b.Y, PathPointTypeLine);
++        return;
++    }
++
++    if (offset * cross < 0.0f)
++    {
++        switch (pen->join)
++        {
++        case LineJoinRound:
++            add_arc_bezier(*p2, fabsf(offset), atan2f(a.Y - p2->Y, a.X - p2->X),
++                atan2f(cross, dot), TRUE, last_point);
++            return;
++        case LineJoinMiter:
++        case LineJoinMiterClipped:
++            if (offset_line_intersection(&a, &t0, &b, &t1, &miter) &&
++                hypotf(miter.X - p2->X, miter.Y - p2->Y) < pen->miterlimit * fabsf(offset))
++            {
++                *last_point = add_path_list_node(*last_point, miter.X, miter.Y,
++                    PathPointTypeLine);
++                return;
++            }
++            break;
++        default:
++        case LineJoinBevel:
++            break;
++        }
++        *last_point = add_path_list_node(*last_point, a.X, a.Y, PathPointTypeLine);
++        *last_point = add_path_list_node(*last_point, b.X, b.Y, PathPointTypeLine);
++    }
++    else if (offset_line_intersection(&a, &t0, &b, &t1, &miter))
++    {
++        *last_point = add_path_list_node(*last_point, miter.X, miter.Y, PathPointTypeLine);
++    }
++    else
++    {
++        *last_point = add_path_list_node(*last_point, a.X, a.Y, PathPointTypeLine);
++        *last_point = add_path_list_node(*last_point, b.X, b.Y, PathPointTypeLine);
++    }
++}
++
++/* Adds a full-width round or triangular cap, as GDI+ puts at the end of a
++ * compound stroke or at the far end of each dash. */
++static void add_compound_cap_shape(const GpPointF *center, GpPointF *tangent,
++    REAL radius, GpLineCap cap, BOOL forward, path_list_node_t **last_point)
++{
++    path_list_node_t *prev = *last_point;
++    REAL dir_x = forward ? tangent->X : -tangent->X;
++    REAL dir_y = forward ? tangent->Y : -tangent->Y;
++    REAL angle = atan2f(dir_y, dir_x);
++    REAL nx = -dir_y, ny = dir_x;
++
++    if (cap == LineCapRound)
++    {
++        add_arc_bezier(*center, radius, angle - (REAL)M_PI / 2.0f, (REAL)M_PI, TRUE,
++            last_point);
++    }
++    else if (cap == LineCapTriangle)
++    {
++        GpPointF p[3];
++
++        p[0].X = center->X + radius * nx; p[0].Y = center->Y + radius * ny;
++        p[1].X = center->X + radius * dir_x; p[1].Y = center->Y + radius * dir_y;
++        p[2].X = center->X - radius * nx; p[2].Y = center->Y - radius * ny;
++        *last_point = add_path_list_node(*last_point, p[0].X, p[0].Y, PathPointTypeLine);
++        *last_point = add_path_list_node(*last_point, p[1].X, p[1].Y, PathPointTypeLine);
++        *last_point = add_path_list_node(*last_point, p[2].X, p[2].Y, PathPointTypeLine);
++    }
++    else
++        return;
++
++    if (prev->next)
++        prev->next->type = PathPointTypeStart;
++    (*last_point)->type |= PathPointTypeCloseSubpath;
++}
++
++/* One open compound band, with flat or square line caps. */
++static void widen_compound_band_open(const GpPointF *points, INT count, GpPen *pen,
++    REAL d0, REAL d1, path_list_node_t **last_point)
++{
++    GpPointF t = { 1.0f, 0.0f }, n = { 0.0f, 1.0f };
++    path_list_node_t *prev = *last_point;
++    INT i;
++
++    if (count < 2)
++        return;
++
++    segment_frame(&points[0], &points[1], &t, &n);
++    *last_point = add_path_list_node(*last_point,
++        points[0].X + n.X * d0, points[0].Y + n.Y * d0, PathPointTypeLine);
++
++    for (i = 1; i < count - 1; i++)
++        add_band_join(&points[i - 1], &points[i], &points[i + 1], pen, d0, last_point);
++
++    segment_frame(&points[count - 2], &points[count - 1], &t, &n);
++    *last_point = add_path_list_node(*last_point,
++        points[count - 1].X + n.X * d0, points[count - 1].Y + n.Y * d0,
++        PathPointTypeLine);
++    *last_point = add_path_list_node(*last_point,
++        points[count - 1].X + n.X * d1, points[count - 1].Y + n.Y * d1,
++        PathPointTypeLine);
++
++    for (i = count - 2; i > 0; i--)
++        add_band_join(&points[i + 1], &points[i], &points[i - 1], pen, -d1, last_point);
++
++    segment_frame(&points[0], &points[1], &t, &n);
++    *last_point = add_path_list_node(*last_point,
++        points[0].X + n.X * d1, points[0].Y + n.Y * d1, PathPointTypeLine);
++
++    if (prev->next)
++        prev->next->type = PathPointTypeStart;
++    (*last_point)->type |= PathPointTypeCloseSubpath;
++}
++
++/* One boundary loop of a closed compound band.  Traversing the loop backwards
++ * flips the side of the offset, so the offset is negated. */
++static void widen_compound_band_loop(const GpPointF *points, INT count, GpPen *pen,
++    REAL offset, BOOL forward, path_list_node_t **last_point)
++{
++    path_list_node_t *prev = *last_point;
++    INT i, index;
++
++    if (count < 2)
++        return;
++
++    for (i = 0; i < count; i++)
++    {
++        index = forward ? i : count - 1 - i;
++        if (forward)
++            add_band_join(&points[(index + count - 1) % count], &points[index],
++                &points[(index + 1) % count], pen, offset, last_point);
++        else
++            add_band_join(&points[(index + 1) % count], &points[index],
++                &points[(index + count - 1) % count], pen, -offset, last_point);
++    }
++
++    if (prev->next)
++        prev->next->type = PathPointTypeStart;
++    (*last_point)->type |= PathPointTypeCloseSubpath;
++}
++
++static void widen_compound_band_pair(const GpPointF *points, INT count, BOOL closed,
++    GpPen *pen, REAL d0, REAL d1, path_list_node_t **last_point)
++{
++    if (d1 <= d0)
++        return;
++
++    if (closed)
++    {
++        widen_compound_band_loop(points, count, pen, d0, TRUE, last_point);
++        widen_compound_band_loop(points, count, pen, d1, FALSE, last_point);
++    }
++    else
++        widen_compound_band_open(points, count, pen, d0, d1, last_point);
++}
++
++static void widen_compound_solid_subpath(GpPath *path, int start, int end, BOOL closed,
++    GpPen *pen, REAL pen_width, path_list_node_t **last_point)
++{
++    GpPointF *band_points, t = { 1.0f, 0.0f }, n_normal = { 0.0f, 1.0f };
++    INT count = end - start + 1, n = count, band;
++    REAL radius = pen_width / 2.0f;
++    BOOL extend_start = !closed && pen->startcap == LineCapSquare;
++    BOOL extend_end = !closed && pen->endcap == LineCapSquare;
++
++    if (count < 2)
++        return;
++
++    if (extend_start || extend_end)
++    {
++        band_points = malloc((count + 2) * sizeof(*band_points));
++        if (!band_points)
++            return;
++        n = 0;
++        if (extend_start)
++        {
++            segment_frame(&path->pathdata.Points[start],
++                &path->pathdata.Points[start + 1], &t, &n_normal);
++            band_points[n].X = path->pathdata.Points[start].X - t.X * radius;
++            band_points[n].Y = path->pathdata.Points[start].Y - t.Y * radius;
++            n++;
++        }
++        memcpy(band_points + n, path->pathdata.Points + start, count * sizeof(*band_points));
++        n += count;
++        if (extend_end)
++        {
++            segment_frame(&path->pathdata.Points[end - 1], &path->pathdata.Points[end], &t, &n_normal);
++            band_points[n].X = path->pathdata.Points[end].X + t.X * radius;
++            band_points[n].Y = path->pathdata.Points[end].Y + t.Y * radius;
++            n++;
++        }
++    }
++    else
++    {
++        band_points = malloc(count * sizeof(*band_points));
++        if (!band_points)
++            return;
++        memcpy(band_points, path->pathdata.Points + start, count * sizeof(*band_points));
++        n = count;
++    }
++
++    for (band = 0; band + 1 < pen->compound_array_size; band += 2)
++    {
++        REAL d0 = (pen->compound_array[band] - 0.5f) * pen_width;
++        REAL d1 = (pen->compound_array[band + 1] - 0.5f) * pen_width;
++
++        widen_compound_band_pair(band_points, n, closed, pen, d0, d1, last_point);
++    }
++
++    free(band_points);
++
++    if (!closed)
++    {
++        if (pen->startcap == LineCapRound || pen->startcap == LineCapTriangle)
++        {
++            segment_frame(&path->pathdata.Points[start],
++                &path->pathdata.Points[start + 1], &t, &n_normal);
++            add_compound_cap_shape(&path->pathdata.Points[start], &t, radius,
++                pen->startcap, FALSE, last_point);
++        }
++        if (pen->endcap == LineCapRound || pen->endcap == LineCapTriangle)
++        {
++            segment_frame(&path->pathdata.Points[end - 1], &path->pathdata.Points[end], &t, &n_normal);
++            add_compound_cap_shape(&path->pathdata.Points[end], &t, radius,
++                pen->endcap, TRUE, last_point);
++        }
++    }
++}
++
++static void emit_compound_bands(const GpPointF *tmp, INT count, GpPen *pen,
++    REAL pen_width, path_list_node_t **last_point)
++{
++    INT band;
++
++    if (count < 2)
++        return;
++    for (band = 0; band + 1 < pen->compound_array_size; band += 2)
++    {
++        REAL d0 = (pen->compound_array[band] - 0.5f) * pen_width;
++        REAL d1 = (pen->compound_array[band + 1] - 0.5f) * pen_width;
++
++        widen_compound_band_pair(tmp, count, FALSE, pen, d0, d1, last_point);
++    }
++}
++
++/* Dashes a compound pen. Bands are widened over each dash, and round or
++ * triangular dash caps are drawn as full-width caps after shortening the
++ * dash's far end by the pen width, as GDI+ does. */
++static void widen_compound_dashed_subpath(GpPath *path, int start, int end, BOOL closed,
++    GpPen *pen, REAL pen_width, path_list_node_t **last_point)
++{
++    const REAL *dash_pattern;
++    INT dash_count, n, i;
++    REAL scaling = max(pen->width, 1.0f), radius = pen_width / 2.0f;
++    REAL *eff, *cum, total, period = 0.0f, cycle;
++    GpPointF *pts, *tmp, point, tangent;
++    BOOL capped = pen->dashcap != DashCapFlat;
++    GpLineCap dash_cap = dash_cap_to_line_cap(pen->dashcap);
++
++    if (end <= start || pen_width <= 0.0f)
++        return;
++
++    dash_pattern = get_dash_pattern(pen, &dash_count);
++    if (dash_count <= 0)
++        return;
++
++    if (closed)
++    {
++        n = end - start + 2;
++        if (n < 3)
++            return;
++    }
++    else
++        n = end - start + 1;
++    if (n < 2)
++        return;
++
++    pts = malloc(n * sizeof(*pts));
++    cum = malloc(n * sizeof(*cum));
++    tmp = malloc((n + 1) * sizeof(*tmp));
++    eff = malloc(dash_count * sizeof(*eff));
++    if (!pts || !cum || !tmp || !eff)
++        goto done;
++
++    if (closed)
++    {
++        pts[0] = path->pathdata.Points[end];
++        memcpy(pts + 1, path->pathdata.Points + start, (n - 1) * sizeof(*pts));
++    }
++    else
++        memcpy(pts, path->pathdata.Points + start, n * sizeof(*pts));
++
++    cum[0] = 0.0f;
++    for (i = 1; i < n; i++)
++        cum[i] = cum[i - 1] + hypotf(pts[i].X - pts[i - 1].X, pts[i].Y - pts[i - 1].Y);
++    total = cum[n - 1];
++    if (total <= 0.0f)
++        goto done;
++
++    for (i = 0; i < dash_count; i++)
++    {
++        eff[i] = dash_pattern[i] * scaling;
++        if (!(i & 1) && capped && eff[i] < pen_width)
++            eff[i] = pen_width;
++        period += eff[i];
++    }
++    if (period <= 0.0f)
++        goto done;
++
++    cycle = 0.0f;
++    while (cycle < total - 1e-5f)
++    {
++        REAL pos = cycle;
++
++        for (i = 0; i < dash_count && pos < total - 1e-5f; i++)
++        {
++            REAL len = eff[i], available = total - pos;
++
++            if (!(i & 1))
++            {
++                REAL band_end;
++                INT count;
++                BOOL first = !closed && cycle == 0.0f && i == 0;
++                BOOL partial = pos + len > total + 1e-5f;
++
++                if (!capped)
++                    band_end = pos + min(len, available);
++                else if (!partial || available + 1e-4f >= len - radius)
++                {
++                    band_end = pos + max(len - pen_width, 0.01f);
++                    if (band_end > total) band_end = total;
++                }
++                else
++                    band_end = total;
++
++                count = polyline_interval(pts, cum, n, tmp, pos, band_end);
++                emit_compound_bands(tmp, count, pen, pen_width, last_point);
++
++                if (capped)
++                {
++                    if (!first)
++                    {
++                        polyline_point_at(pts, cum, n, pos, &point, &tangent);
++                        add_compound_cap_shape(&point, &tangent, radius, dash_cap,
++                            FALSE, last_point);
++                    }
++                    if (!partial || available + 1e-4f >= len - radius)
++                    {
++                        polyline_point_at(pts, cum, n, band_end, &point, &tangent);
++                        add_compound_cap_shape(&point, &tangent, radius, dash_cap,
++                            TRUE, last_point);
++                    }
++                }
++            }
++            pos += len;
++        }
++        cycle += period;
++    }
++
++    if (!closed)
++    {
++        if (pen->startcap == LineCapRound || pen->startcap == LineCapTriangle)
++        {
++            segment_frame(&path->pathdata.Points[start],
++                &path->pathdata.Points[start + 1], &tangent, &point);
++            add_compound_cap_shape(&path->pathdata.Points[start], &tangent, radius,
++                pen->startcap, FALSE, last_point);
++        }
++        if (pen->endcap == LineCapRound || pen->endcap == LineCapTriangle)
++        {
++            segment_frame(&path->pathdata.Points[end - 1], &path->pathdata.Points[end],
++                &tangent, &point);
++            add_compound_cap_shape(&path->pathdata.Points[end], &tangent, radius,
++                pen->endcap, TRUE, last_point);
++        }
++    }
++done:
++    free(eff);
++    free(tmp);
++    free(cum);
++    free(pts);
++}
++
+ static void widen_dashed_figure(GpPath *path, int start, int end, int closed,
+     GpPen *pen, REAL pen_width, path_list_node_t **last_point)
+ {
+@@ -3157,9 +3601,6 @@
+         if (pen->align != PenAlignmentCenter)
+             FIXME("unimplemented pen alignment %d\n", pen->align);
+ 
+-        if (pen->compound_array_size != 0)
+-            FIXME("unimplemented pen compoundline. Solid line will be drawn instead: %d\n", pen->compound_array_size);
+-
+         for (i=0; i < flat_path->pathdata.Count; i++)
+         {
+             if ((types[i]&PathPointTypePathTypeMask) == PathPointTypeStart)
+@@ -3167,7 +3608,11 @@
+ 
+             if ((types[i]&PathPointTypeCloseSubpath) == PathPointTypeCloseSubpath)
+             {
+-                if (is_dashed(pen) && pen->dashcap != DashCapFlat)
++                if (pen->compound_array_size && !is_dashed(pen))
++                    widen_compound_solid_subpath(flat_path, subpath_start, i, TRUE, pen, pen_width, &last_point);
++                else if (pen->compound_array_size)
++                    widen_compound_dashed_subpath(flat_path, subpath_start, i, TRUE, pen, pen_width, &last_point);
++                else if (is_dashed(pen) && pen->dashcap != DashCapFlat && !pen->compound_array_size)
+                     widen_capped_dashed_figure(flat_path, subpath_start, i, 1, pen, pen_width, &last_point);
+                 else if (is_dashed(pen))
+                     widen_dashed_figure(flat_path, subpath_start, i, 1, pen, pen_width, &last_point);
+@@ -3177,7 +3622,11 @@
+             else if (i == flat_path->pathdata.Count-1 ||
+                 (types[i+1]&PathPointTypePathTypeMask) == PathPointTypeStart)
+             {
+-                if (is_dashed(pen) && pen->dashcap != DashCapFlat)
++                if (pen->compound_array_size && !is_dashed(pen))
++                    widen_compound_solid_subpath(flat_path, subpath_start, i, FALSE, pen, pen_width, &last_point);
++                else if (pen->compound_array_size)
++                    widen_compound_dashed_subpath(flat_path, subpath_start, i, FALSE, pen, pen_width, &last_point);
++                else if (is_dashed(pen) && pen->dashcap != DashCapFlat && !pen->compound_array_size)
+                     widen_capped_dashed_figure(flat_path, subpath_start, i, 0, pen, pen_width, &last_point);
+                 else if (is_dashed(pen))
+                     widen_dashed_figure(flat_path, subpath_start, i, 0, pen, pen_width, &last_point);
+diff --git a/dlls/gdiplus/tests/graphicspath.c b/dlls/gdiplus/tests/graphicspath.c
+--- a/dlls/gdiplus/tests/graphicspath.c
++++ b/dlls/gdiplus/tests/graphicspath.c
+@@ -1740,6 +1740,7 @@
+     {10.0, 5.0,  PathPointTypeLine|PathPointTypeCloseSubpath,  0, 0} /*11*/
+     };
+ 
++
+ static void test_closepathfigures(void)
+ {
+     GpStatus status;
+@@ -1863,6 +1864,17 @@
+     GdipDeletePath(path);
+ }
+ 
++static path_test_t widenline_compound_path[] = {
++    {0.0, -5.0, PathPointTypeStart, 0, 0},
++    {100.0, -5.0, PathPointTypeLine, 0, 0},
++    {100.0, -1.0, PathPointTypeLine, 0, 0},
++    {0.0, -1.0, PathPointTypeLine | PathPointTypeCloseSubpath, 0, 0},
++    {0.0, 1.0, PathPointTypeStart, 0, 0},
++    {100.0, 1.0, PathPointTypeLine, 0, 0},
++    {100.0, 5.0, PathPointTypeLine, 0, 0},
++    {0.0, 5.0, PathPointTypeLine | PathPointTypeCloseSubpath, 0, 0},
++};
++
+ static INT count_subpaths(GpPath *path)
+ {
+     BYTE *types;
+@@ -1878,6 +1890,71 @@
+     return subpaths;
+ }
+ 
++static void test_widen_compound(void)
++{
++    INT count;
++    REAL compound[4] = { 0.0, 0.4, 0.6, 1.0 };
++    REAL dashes[2] = { 3.0, 0.5 };
++    GpStatus status;
++    GpPath *path;
++    GpPen *pen;
++    RectF bounds;
++    PointF rect[4] = { {0.0, 0.0}, {100.0, 0.0}, {100.0, 100.0}, {0.0, 100.0} };
++
++    status = GdipCreatePen1(0xff000000, 10.0, UnitPixel, &pen);
++    expect(Ok, status);
++    status = GdipSetPenCompoundArray(pen, compound, 4);
++    expect(Ok, status);
++
++    status = GdipCreatePath(FillModeWinding, &path);
++    expect(Ok, status);
++    status = GdipAddPathLine(path, 0.0, 0.0, 100.0, 0.0);
++    expect(Ok, status);
++    status = GdipWidenPath(path, pen, NULL, FlatnessDefault);
++    expect(Ok, status);
++    ok_path_fudge(path, widenline_compound_path, ARRAY_SIZE(widenline_compound_path), FALSE, 0.001);
++    GdipDeletePath(path);
++
++    status = GdipCreatePath(FillModeWinding, &path);
++    expect(Ok, status);
++    status = GdipAddPathPolygon(path, rect, 4);
++    expect(Ok, status);
++    status = GdipWidenPath(path, pen, NULL, FlatnessDefault);
++    expect(Ok, status);
++    status = GdipGetPathWorldBounds(path, &bounds, NULL, NULL);
++    expect(Ok, status);
++    ok(fabs(bounds.X + 5.0) < 0.01 && fabs(bounds.Y + 5.0) < 0.01 &&
++       fabs(bounds.Width - 110.0) < 0.01 && fabs(bounds.Height - 110.0) < 0.01,
++       "unexpected compound bounds %.2f,%.2f %.2fx%.2f\n",
++       bounds.X, bounds.Y, bounds.Width, bounds.Height);
++    ok(count_subpaths(path) == 4, "expected 4 compound loops, got %d\n", count_subpaths(path));
++    GdipDeletePath(path);
++
++    status = GdipCreatePath(FillModeWinding, &path);
++    expect(Ok, status);
++    status = GdipAddPathLine(path, 0.0, 0.0, 100.0, 0.0);
++    expect(Ok, status);
++    status = GdipSetPenDashArray(pen, dashes, 2);
++    expect(Ok, status);
++    status = GdipSetPenDashCap197819(pen, DashCapRound);
++    expect(Ok, status);
++    status = GdipWidenPath(path, pen, NULL, FlatnessDefault);
++    expect(Ok, status);
++    status = GdipGetPointCount(path, &count);
++    expect(Ok, status);
++    ok(count == 59, "unexpected dashed compound point count %d\n", count);
++    status = GdipGetPathWorldBounds(path, &bounds, NULL, NULL);
++    expect(Ok, status);
++    ok(fabs(bounds.X) < 0.01 && fabs(bounds.Y + 5.0) < 0.01 &&
++       fabs(bounds.Width - 95.0) < 0.01 && fabs(bounds.Height - 10.0) < 0.01,
++       "unexpected dashed compound bounds %.2f,%.2f %.2fx%.2f\n",
++       bounds.X, bounds.Y, bounds.Width, bounds.Height);
++    ok(count_subpaths(path) == 11, "expected 11 dashed compound subpaths, got %d\n", count_subpaths(path));
++
++    GdipDeletePen(pen);
++    GdipDeletePath(path);
++}
++
+ static void test_widen_dash_caps(void)
+ {
+     INT count;
+@@ -2821,6 +2898,7 @@
+     test_warp_path();
+     test_widen();
+     test_widen_round_join();
++    test_widen_compound();
+     test_widen_dash_caps();
+     test_widen_cap();
+     test_isvisible();

@@ -1,0 +1,459 @@
+diff --git a/dlls/gdiplus/graphicspath.c b/dlls/gdiplus/graphicspath.c
+--- a/dlls/gdiplus/graphicspath.c
++++ b/dlls/gdiplus/graphicspath.c
+@@ -2526,6 +2526,336 @@
+     (*last_point)->type |= PathPointTypeCloseSubpath;
+ }
+ 
++static const REAL *get_dash_pattern(GpPen *pen, INT *count)
++{
++    static const REAL dash_dot_dot[6] = { 3.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
++
++    switch (pen->dash)
++    {
++    case DashStyleDot:
++        *count = 2;
++        return &dash_dot_dot[2];
++    case DashStyleDashDot:
++        *count = 4;
++        return dash_dot_dot;
++    case DashStyleDashDotDot:
++        *count = 6;
++        return dash_dot_dot;
++    case DashStyleCustom:
++        *count = pen->numdashes;
++        return pen->dashes;
++    case DashStyleDash:
++    default:
++        *count = 2;
++        return dash_dot_dot;
++    }
++}
++
++static GpLineCap dash_cap_to_line_cap(GpDashCap cap)
++{
++    switch (cap)
++    {
++    case DashCapRound:
++        return LineCapRound;
++    case DashCapTriangle:
++        return LineCapTriangle;
++    default:
++        return LineCapFlat;
++    }
++}
++
++static BOOL polyline_point_at(const GpPointF *pts, const REAL *cum, INT count, REAL pos,
++    GpPointF *point, GpPointF *tangent)
++{
++    INT i;
++    REAL total = cum[count - 1];
++
++    if (pos < 0.0f) pos = 0.0f;
++    if (pos > total) pos = total;
++
++    for (i = 0; i < count - 1; i++)
++    {
++        REAL len = cum[i + 1] - cum[i], t;
++
++        if (len <= 0.0f)
++            continue;
++        if (pos > cum[i + 1] && i < count - 2)
++            continue;
++
++        t = (pos - cum[i]) / len;
++        if (t < 0.0f) t = 0.0f;
++        if (t > 1.0f) t = 1.0f;
++        point->X = pts[i].X + (pts[i + 1].X - pts[i].X) * t;
++        point->Y = pts[i].Y + (pts[i + 1].Y - pts[i].Y) * t;
++        if (tangent)
++        {
++            tangent->X = (pts[i + 1].X - pts[i].X) / len;
++            tangent->Y = (pts[i + 1].Y - pts[i].Y) / len;
++        }
++        return TRUE;
++    }
++    return FALSE;
++}
++
++static INT polyline_interval(const GpPointF *pts, const REAL *cum, INT count,
++    GpPointF *out, REAL from, REAL to)
++{
++    GpPointF point;
++    INT i, out_count = 0;
++
++    if (!polyline_point_at(pts, cum, count, from, &point, NULL))
++        return 0;
++    out[out_count++] = point;
++
++    for (i = 0; i < count; i++)
++    {
++        if (cum[i] <= from + 1e-5f || cum[i] >= to - 1e-5f)
++            continue;
++        if (hypotf(pts[i].X - out[out_count - 1].X, pts[i].Y - out[out_count - 1].Y) <= 1e-6f)
++            continue;
++        out[out_count++] = pts[i];
++    }
++
++    if (polyline_point_at(pts, cum, count, to, &point, NULL) &&
++        hypotf(point.X - out[out_count - 1].X, point.Y - out[out_count - 1].Y) > 1e-6f)
++        out[out_count++] = point;
++    return out_count;
++}
++
++static void add_arc_bezier(GpPointF center, REAL radius, REAL start_angle, REAL sweep,
++    BOOL add_start, path_list_node_t **last_point)
++{
++    INT segments = max(1, (INT)ceilf(fabsf(sweep) / ((REAL)M_PI / 2.0f) - 1e-6f));
++    REAL step = sweep / segments, sign = sweep < 0.0f ? -1.0f : 1.0f;
++    REAL tangent = 4.0f / 3.0f * tanf(fabsf(step) / 4.0f) * radius;
++    INT i;
++
++    if (add_start)
++        *last_point = add_path_list_node(*last_point,
++            center.X + radius * cosf(start_angle), center.Y + radius * sinf(start_angle),
++            PathPointTypeLine);
++
++    for (i = 0; i < segments; i++)
++    {
++        REAL a0 = start_angle + step * i, a1 = a0 + step;
++        REAL sx = center.X + radius * cosf(a0), sy = center.Y + radius * sinf(a0);
++        REAL ex = center.X + radius * cosf(a1), ey = center.Y + radius * sinf(a1);
++
++        *last_point = add_path_list_node(*last_point,
++            sx - sign * tangent * sinf(a0), sy + sign * tangent * cosf(a0),
++            PathPointTypeBezier);
++        *last_point = add_path_list_node(*last_point,
++            ex + sign * tangent * sinf(a1), ey - sign * tangent * cosf(a1),
++            PathPointTypeBezier);
++        *last_point = add_path_list_node(*last_point, ex, ey, PathPointTypeBezier);
++    }
++}
++
++static GpLineCap zero_cap_kind(GpLineCap cap)
++{
++    if (cap == LineCapRound) return LineCapRound;
++    if (cap == LineCapTriangle) return LineCapTriangle;
++    return LineCapFlat;
++}
++
++/* Adds the outline of a zero-length segment, as GDI+ draws a dot dash. */
++static void add_zero_length_cap(const GpPointF *center, REAL tx, REAL ty, REAL radius,
++    GpLineCap start_cap, GpLineCap end_cap, path_list_node_t **last_point)
++{
++    GpLineCap start = zero_cap_kind(start_cap), end = zero_cap_kind(end_cap);
++    path_list_node_t *prev = *last_point;
++    REAL angle = atan2f(ty, tx);
++    REAL nx = -ty, ny = tx;
++    GpPointF p[4];
++
++    if (start == LineCapFlat && end == LineCapFlat)
++        return;
++
++    if (start == LineCapRound && end == LineCapRound)
++    {
++        add_arc_bezier(*center, radius, angle, 2.0f * (REAL)M_PI, TRUE, last_point);
++    }
++    else if (start == LineCapTriangle && end == LineCapTriangle)
++    {
++        p[0].X = center->X + radius * nx; p[0].Y = center->Y + radius * ny;
++        p[1].X = center->X + radius * tx; p[1].Y = center->Y + radius * ty;
++        p[2].X = center->X - radius * nx; p[2].Y = center->Y - radius * ny;
++        p[3].X = center->X - radius * tx; p[3].Y = center->Y - radius * ty;
++        *last_point = add_path_list_node(*last_point, p[0].X, p[0].Y, PathPointTypeLine);
++        *last_point = add_path_list_node(*last_point, p[1].X, p[1].Y, PathPointTypeLine);
++        *last_point = add_path_list_node(*last_point, p[2].X, p[2].Y, PathPointTypeLine);
++        *last_point = add_path_list_node(*last_point, p[3].X, p[3].Y, PathPointTypeLine);
++    }
++    else if (start == LineCapFlat && end == LineCapRound)
++    {
++        add_arc_bezier(*center, radius, angle - (REAL)M_PI / 2.0f, (REAL)M_PI, TRUE, last_point);
++    }
++    else if (start == LineCapFlat && end == LineCapTriangle)
++    {
++        p[0].X = center->X + radius * nx; p[0].Y = center->Y + radius * ny;
++        p[1].X = center->X + radius * tx; p[1].Y = center->Y + radius * ty;
++        p[2].X = center->X - radius * nx; p[2].Y = center->Y - radius * ny;
++        *last_point = add_path_list_node(*last_point, p[0].X, p[0].Y, PathPointTypeLine);
++        *last_point = add_path_list_node(*last_point, p[1].X, p[1].Y, PathPointTypeLine);
++        *last_point = add_path_list_node(*last_point, p[2].X, p[2].Y, PathPointTypeLine);
++    }
++    else if (start == LineCapRound && end == LineCapFlat)
++    {
++        add_arc_bezier(*center, radius, angle + (REAL)M_PI / 2.0f, (REAL)M_PI, TRUE, last_point);
++    }
++    else if (start == LineCapTriangle && end == LineCapFlat)
++    {
++        p[0].X = center->X + radius * nx; p[0].Y = center->Y + radius * ny;
++        p[1].X = center->X - radius * tx; p[1].Y = center->Y - radius * ty;
++        p[2].X = center->X - radius * nx; p[2].Y = center->Y - radius * ny;
++        *last_point = add_path_list_node(*last_point, p[0].X, p[0].Y, PathPointTypeLine);
++        *last_point = add_path_list_node(*last_point, p[1].X, p[1].Y, PathPointTypeLine);
++        *last_point = add_path_list_node(*last_point, p[2].X, p[2].Y, PathPointTypeLine);
++    }
++    else if (start == LineCapRound || end == LineCapRound)
++    {
++        add_arc_bezier(*center, radius, angle, 2.0f * (REAL)M_PI, TRUE, last_point);
++    }
++    else
++    {
++        p[0].X = center->X + radius * nx; p[0].Y = center->Y + radius * ny;
++        p[1].X = center->X + radius * tx; p[1].Y = center->Y + radius * ty;
++        p[2].X = center->X - radius * nx; p[2].Y = center->Y - radius * ny;
++        p[3].X = center->X - radius * tx; p[3].Y = center->Y - radius * ty;
++        *last_point = add_path_list_node(*last_point, p[0].X, p[0].Y, PathPointTypeLine);
++        *last_point = add_path_list_node(*last_point, p[1].X, p[1].Y, PathPointTypeLine);
++        *last_point = add_path_list_node(*last_point, p[2].X, p[2].Y, PathPointTypeLine);
++        *last_point = add_path_list_node(*last_point, p[3].X, p[3].Y, PathPointTypeLine);
++    }
++
++    if (prev->next)
++        prev->next->type = PathPointTypeStart;
++    (*last_point)->type |= PathPointTypeCloseSubpath;
++}
++
++/* Widen a subpath with round or triangular dash caps. GDI+ shortens each dash
++ * at its far end by the pen width and draws the caps on the shortened dash;
++ * the first dash keeps the line's start cap. Dashes no longer than the pen
++ * width are drawn as dots of the pen width. */
++static void widen_capped_dashed_figure(GpPath *path, int start, int end, int closed,
++    GpPen *pen, REAL pen_width, path_list_node_t **last_point)
++{
++    const REAL *dash_pattern;
++    REAL scaling = max(pen->width, 1.0f), radius = pen_width / 2.0f;
++    REAL *eff = NULL, *cum = NULL, period = 0.0f, total;
++    GpPointF *pts = NULL, *tmp = NULL;
++    INT dash_count, n, i;
++
++    if (end <= start || pen_width <= 0.0f)
++        return;
++
++    dash_pattern = get_dash_pattern(pen, &dash_count);
++    if (dash_count <= 0)
++        return;
++
++    if (closed)
++    {
++        n = end - start + 2;
++        if (n < 3)
++            return;
++    }
++    else
++        n = end - start + 1;
++    if (n < 2)
++        return;
++
++    pts = malloc(n * sizeof(*pts));
++    cum = malloc(n * sizeof(*cum));
++    tmp = malloc((n + 1) * sizeof(*tmp));
++    eff = malloc(dash_count * sizeof(*eff));
++    if (!pts || !cum || !tmp || !eff)
++        goto done;
++
++    if (closed)
++    {
++        pts[0] = path->pathdata.Points[end];
++        memcpy(pts + 1, path->pathdata.Points + start, (n - 1) * sizeof(*pts));
++    }
++    else
++        memcpy(pts, path->pathdata.Points + start, n * sizeof(*pts));
++
++    cum[0] = 0.0f;
++    for (i = 1; i < n; i++)
++        cum[i] = cum[i - 1] + hypotf(pts[i].X - pts[i - 1].X, pts[i].Y - pts[i - 1].Y);
++    total = cum[n - 1];
++    if (total <= 0.0f)
++        goto done;
++
++    for (i = 0; i < dash_count; i++)
++    {
++        eff[i] = dash_pattern[i] * scaling;
++        if (!(i & 1) && eff[i] < pen_width)
++            eff[i] = pen_width;
++        period += eff[i];
++    }
++    if (period <= 0.0f)
++        goto done;
++
++    {
++        REAL cycle = 0.0f;
++
++        while (cycle < total - 1e-5f)
++        {
++            REAL pos = cycle;
++
++            for (i = 0; i < dash_count && pos < total - 1e-5f; i++)
++            {
++                REAL len = eff[i];
++
++                if (!(i & 1))
++                {
++                    REAL dash_end = pos + len, line_end, available = total - pos;
++                    BOOL partial = dash_end > total + 1e-5f, first = !closed && cycle == 0.0f && i == 0;
++                    GpLineCap start_cap = first ? pen->startcap : dash_cap_to_line_cap(pen->dashcap);
++                    GpLineCap end_cap;
++                    GpPointF tangent = { 1.0f, 0.0f }, point;
++
++                    if (!partial || available + 1e-4f >= len - radius)
++                    {
++                        line_end = pos + max(len - pen_width, 0.0f);
++                        end_cap = dash_cap_to_line_cap(pen->dashcap);
++                    }
++                    else
++                    {
++                        line_end = total;
++                        end_cap = closed ? dash_cap_to_line_cap(pen->dashcap) : pen->endcap;
++                    }
++
++                    if (line_end - pos <= 1e-4f)
++                    {
++                        polyline_point_at(pts, cum, n, pos, &point, &tangent);
++                        add_zero_length_cap(&point, tangent.X, tangent.Y, radius,
++                            start_cap, end_cap, last_point);
++                    }
++                    else
++                    {
++                        INT count = polyline_interval(pts, cum, n, tmp, pos, line_end);
++
++                        if (count >= 2)
++                            widen_open_figure(tmp, 0, count - 1, pen, pen_width,
++                                start_cap, start_cap == LineCapCustom ? pen->customstart : NULL,
++                                end_cap, end_cap == LineCapCustom ? pen->customend : NULL,
++                                last_point);
++                    }
++                }
++                pos += len;
++            }
++            cycle += period;
++        }
++    }
++
++done:
++    free(eff);
++    free(tmp);
++    free(cum);
++    free(pts);
++}
++
+ static void widen_dashed_figure(GpPath *path, int start, int end, int closed,
+     GpPen *pen, REAL pen_width, path_list_node_t **last_point)
+ {
+@@ -2824,9 +3154,6 @@
+ 
+         last_point = points;
+ 
+-        if (pen->dashcap != DashCapFlat)
+-            FIXME("unimplemented dash cap %d\n", pen->dashcap);
+-
+         if (pen->align != PenAlignmentCenter)
+             FIXME("unimplemented pen alignment %d\n", pen->align);
+ 
+@@ -2840,7 +3167,9 @@
+ 
+             if ((types[i]&PathPointTypeCloseSubpath) == PathPointTypeCloseSubpath)
+             {
+-                if (is_dashed(pen))
++                if (is_dashed(pen) && pen->dashcap != DashCapFlat)
++                    widen_capped_dashed_figure(flat_path, subpath_start, i, 1, pen, pen_width, &last_point);
++                else if (is_dashed(pen))
+                     widen_dashed_figure(flat_path, subpath_start, i, 1, pen, pen_width, &last_point);
+                 else
+                     widen_closed_figure(flat_path->pathdata.Points, subpath_start, i, pen, pen_width, &last_point);
+@@ -2848,7 +3177,9 @@
+             else if (i == flat_path->pathdata.Count-1 ||
+                 (types[i+1]&PathPointTypePathTypeMask) == PathPointTypeStart)
+             {
+-                if (is_dashed(pen))
++                if (is_dashed(pen) && pen->dashcap != DashCapFlat)
++                    widen_capped_dashed_figure(flat_path, subpath_start, i, 0, pen, pen_width, &last_point);
++                else if (is_dashed(pen))
+                     widen_dashed_figure(flat_path, subpath_start, i, 0, pen, pen_width, &last_point);
+                 else
+                     widen_open_figure(flat_path->pathdata.Points, subpath_start, i, pen, pen_width,
+diff --git a/dlls/gdiplus/tests/graphicspath.c b/dlls/gdiplus/tests/graphicspath.c
+--- a/dlls/gdiplus/tests/graphicspath.c
++++ b/dlls/gdiplus/tests/graphicspath.c
+@@ -1863,6 +1863,75 @@
+     GdipDeletePath(path);
+ }
+ 
++static INT count_subpaths(GpPath *path)
++{
++    BYTE *types;
++    INT count, i, subpaths = 0;
++
++    GdipGetPointCount(path, &count);
++    types = malloc(count);
++    GdipGetPathTypes(path, types, count);
++    for (i = 0; i < count; i++)
++        if ((types[i] & PathPointTypePathTypeMask) == PathPointTypeStart)
++            subpaths++;
++    free(types);
++    return subpaths;
++}
++
++static void test_widen_dash_caps(void)
++{
++    INT count;
++    REAL dashes[2] = { 3.0, 0.5 };
++    REAL dots[2] = { 0.5, 2.0 };
++    GpStatus status;
++    GpPath *path;
++    GpPen *pen;
++    RectF bounds;
++
++    status = GdipCreatePen1(0xff000000, 10.0, UnitPixel, &pen);
++    expect(Ok, status);
++    status = GdipSetPenDashArray(pen, dashes, 2);
++    expect(Ok, status);
++    status = GdipSetPenDashCap197819(pen, DashCapRound);
++    expect(Ok, status);
++
++    status = GdipCreatePath(FillModeWinding, &path);
++    expect(Ok, status);
++    status = GdipAddPathLine(path, 0.0, 0.0, 100.0, 0.0);
++    expect(Ok, status);
++    status = GdipWidenPath(path, pen, NULL, FlatnessDefault);
++    expect(Ok, status);
++    status = GdipGetPointCount(path, &count);
++    expect(Ok, status);
++    ok(count == 39, "unexpected rounded dash point count %d\n", count);
++    status = GdipGetPathWorldBounds(path, &bounds, NULL, NULL);
++    expect(Ok, status);
++    ok(fabs(bounds.X) < 0.01 && fabs(bounds.Y + 5.0) < 0.01 &&
++       fabs(bounds.Width - 95.0) < 0.01 && fabs(bounds.Height - 10.0) < 0.01,
++       "unexpected rounded dash bounds %.2f,%.2f %.2fx%.2f\n",
++       bounds.X, bounds.Y, bounds.Width, bounds.Height);
++    GdipDeletePath(path);
++
++    status = GdipSetPenDashArray(pen, dots, 2);
++    expect(Ok, status);
++    status = GdipCreatePath(FillModeWinding, &path);
++    expect(Ok, status);
++    status = GdipAddPathLine(path, 0.0, 0.0, 100.0, 0.0);
++    expect(Ok, status);
++    status = GdipWidenPath(path, pen, NULL, FlatnessDefault);
++    expect(Ok, status);
++    status = GdipGetPathWorldBounds(path, &bounds, NULL, NULL);
++    expect(Ok, status);
++    ok(fabs(bounds.X) < 0.01 && fabs(bounds.Y + 5.0) < 0.01 &&
++       fabs(bounds.Width - 95.0) < 0.1 && fabs(bounds.Height - 10.0) < 0.01,
++       "unexpected round dot bounds %.2f,%.2f %.2fx%.2f\n",
++       bounds.X, bounds.Y, bounds.Width, bounds.Height);
++    ok(count_subpaths(path) == 4, "expected 4 round dots, got %d\n", count_subpaths(path));
++
++    GdipDeletePen(pen);
++    GdipDeletePath(path);
++}
++
+ static void test_widen(void)
+ {
+     GpStatus status;
+@@ -2752,6 +2821,7 @@
+     test_warp_path();
+     test_widen();
+     test_widen_round_join();
++    test_widen_dash_caps();
+     test_widen_cap();
+     test_isvisible();
+     test_is_outline_visible_path_point();

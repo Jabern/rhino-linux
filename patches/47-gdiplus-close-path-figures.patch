@@ -1,0 +1,74 @@
+diff --git a/dlls/gdiplus/graphicspath.c b/dlls/gdiplus/graphicspath.c
+--- a/dlls/gdiplus/graphicspath.c
++++ b/dlls/gdiplus/graphicspath.c
+@@ -1368,6 +1368,9 @@
+             path->pathdata.Types[i-1] |= PathPointTypeCloseSubpath;
+     }
+ 
++    if (path->pathdata.Count > 0)
++        path->pathdata.Types[path->pathdata.Count - 1] |= PathPointTypeCloseSubpath;
++
+     path->newfigure = TRUE;
+ 
+     return Ok;
+diff --git a/dlls/gdiplus/tests/graphicspath.c b/dlls/gdiplus/tests/graphicspath.c
+--- a/dlls/gdiplus/tests/graphicspath.c
++++ b/dlls/gdiplus/tests/graphicspath.c
+@@ -1740,6 +1740,49 @@
+     {10.0, 5.0,  PathPointTypeLine|PathPointTypeCloseSubpath,  0, 0} /*11*/
+     };
+ 
++static void test_closepathfigures(void)
++{
++    GpStatus status;
++    GpPath *path;
++    INT count;
++    BYTE types[8];
++
++    status = GdipCreatePath(FillModeAlternate, &path);
++    expect(Ok, status);
++
++    /* ClosePathFigures also closes the last figure. */
++    status = GdipAddPathLine(path, 0.0, 0.0, 10.0, 0.0);
++    expect(Ok, status);
++    status = GdipStartPathFigure(path);
++    expect(Ok, status);
++    status = GdipAddPathLine(path, 20.0, 0.0, 30.0, 0.0);
++    expect(Ok, status);
++
++    status = GdipGetPointCount(path, &count);
++    expect(Ok, status);
++    ok(count == 4, "unexpected point count %d\n", count);
++    status = GdipGetPathTypes(path, types, count);
++    expect(Ok, status);
++    ok(!(types[1] & PathPointTypeCloseSubpath), "first figure closed before ClosePathFigures\n");
++    ok(!(types[3] & PathPointTypeCloseSubpath), "last figure closed before ClosePathFigures\n");
++
++    status = GdipClosePathFigures(path);
++    expect(Ok, status);
++    status = GdipGetPathTypes(path, types, count);
++    expect(Ok, status);
++    ok(types[1] & PathPointTypeCloseSubpath, "first figure not closed\n");
++    ok(types[3] & PathPointTypeCloseSubpath, "last figure not closed\n");
++
++    GdipResetPath(path);
++    status = GdipClosePathFigures(path);
++    expect(Ok, status);
++    status = GdipGetPointCount(path, &count);
++    expect(Ok, status);
++    ok(count == 0, "unexpected point count %d\n", count);
++
++    GdipDeletePath(path);
++}
++
+ static void test_widen(void)
+ {
+     GpStatus status;
+@@ -2607,6 +2650,7 @@
+     test_constructor_destructor();
+     test_getpathdata();
+     test_createpath2();
++    test_closepathfigures();
+     test_line2();
+     test_bezier();
+     test_beziers();
