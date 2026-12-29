@@ -227,7 +227,7 @@ print_banner
 get_distro_deps() {
     case "$DISTRO_FAMILY" in
         arch)
-            echo "wine vulkan-icd-loader vulkan-headers dxvk-bin cabextract bison flex mingw-w64-gcc libx11 freetype2 gnutls libxext libxcomposite libxdamage"
+            echo "wine vulkan-icd-loader vulkan-headers cabextract bison flex mingw-w64-gcc libx11 freetype2 gnutls libxext libxcomposite libxdamage"
             ;;
         debian)
             echo "wine64 libvulkan1 vulkan-tools build-essential cabextract bison flex gcc-mingw-w64 g++-mingw-w64 libx11-dev libfreetype-dev libgnutls28-dev libxext-dev libxcomposite-dev libxdamage-dev dxvk"
