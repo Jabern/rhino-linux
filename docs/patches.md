@@ -1,6 +1,6 @@
 # Wine Patches Reference
 
-This repository keeps 45 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
+This repository keeps 46 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
 
 Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they follow up, and removed eight patches that had no effect for Rhino or worked against Windows' behavior: see [Removed in 1.5.11](#removed-in-1511) and [Old numbers](#old-numbers).
 
@@ -55,6 +55,7 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 | 44 | [`44-server-terminate-process-in-job`](../patches/44-server-terminate-process-in-job.patch) | `server` | `rhino-linux --stop` doesn't crash the wineserver, which lost the last settings and left a process behind |
 | 45 | [`45-comctl32-listview-subitem-clicks`](../patches/45-comctl32-listview-subitem-clicks.patch) | `comctl32` | The icons in Rhino 7's layer popup can be clicked |
 | 46 | [`46-dwrite-natural-text`](../patches/46-dwrite-natural-text.patch) | `dwrite` | Letters in WPF panels don't run together, and mixed text modes don't crash Rhino |
+| 47 | [`47-winex11-xdnd-deferred-drop`](../patches/47-winex11-xdnd-deferred-drop.patch) | `winex11.drv` | Drag-and-drop dialogs (Grasshopper's Unrecognized Objects) stay responsive |
 
 ---
 
@@ -359,6 +360,13 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 - **Problem**: two faults in how DirectWrite draws text. Letters ran together ("ou", "hn", "ti"): WPF's default text mode uses fractional letter widths, but Wine drew the pixel letters embedded in its Tahoma, cut off to whole pixels. And the glyph cache didn't tell aliased bitmaps from antialiased ones, which have another size: a WPF window with both kinds of text crashed Rhino 7.
 - **Fix**: glyphs are cached separately for aliased, antialiased and natural modes. The natural modes use the font's outlines (the embedded bitmap only for glyphs without an outline), placed at quarter pixels horizontally. The other modes look the same as before.
 - **Checked**: in Rhino 7.38, a script that draws WPF text in all modes crashed Rhino in 2 of 2 runs before, and in 0 of 6 after (3 of them before the quarter-pixel positions were added, 3 with the final patch). Labels drawn at 11 to 13 px no longer run together. Tabs and panel titles in Rhino 7 and 8 are drawn slightly softer; Rhino 9 looks the same. Wine's dwrite tests give the same results with and without the patch. Not checked: 32-bit programs, vertical subpixel positions (not done), small Asian fonts with embedded bitmaps, and the reporter's own Bella panel, whose labels already looked right here at a smaller size.
+
+### Patch 47: Drag-and-Drop Dialogs Stay Responsive
+- **Subsystem**: `dlls/winex11.drv` (`event.c`, `window.c`, `x11drv.h`)
+- **From**: dguedry's vstenv patch `winex11-xdnd-deferred-drop-11.17.patch` (for Cubase 14's import-options dialog), adapted to Wine 12.0-rc1 and this tree.
+- **Problem**: `handle_xdnd_drop_event()` called `drag_drop_drop()` (and so `IDropTarget::Drop`) from inside the X11 event handler, with `current_event` set. `X11DRV_ProcessEvents()` then sets `mask = 0` ("don't process nested events") and returns FALSE. When the drop target opened a modal dialog from Drop, the dialog's own message loop received no X mouse or keyboard input, while every `MsgWaitForMultipleObjectsEx(0, NULL, 0, ...)` (WPF `Dispatcher.IsInputPending` in Rhino 9) busy-waited on the still-set `QS_DRIVER` queue bit. Dropping a `.gh` with missing plug-ins on Grasshopper's canvas therefore opened Unrecognized Objects at 99 % of one core and left the dialog unclickable; Ctrl+O did not reproduce it because it did not run inside an X event handler.
+- **Fix**: `handle_xdnd_drop_event()` records the drop and posts `WM_X11DRV_XDND_DROP`; `x11drv_xdnd_deferred_drop()` runs `drag_drop_drop()` from the X11 driver's window-message handler in the normal message loop, after the X event handler has returned. For a copy or link drop, `XdndFinished` is sent immediately with the effect accepted at the last XdndPosition, so the source releases its drag instead of waiting for Drop to return; a move waits for the result.
+- **Checked**: Rhino 9.2.26342.13001 with upstream launcher v1.5.73 and a Wine 12.0-rc1 runtime built with patches 02–47: XDND drop of `W1-FukasMilano.gh` (missing Stageloom and NGon_RH8) onto the Grasshopper canvas now sends XdndFinished in 10 ms, opens Unrecognized Objects at ~30 % of one core (down from 99 %), and the file opens when the dialog is closed by a real Win32 mouse click (100 ms) or by an X11 `WM_DELETE_WINDOW` ClientMessage sent while the dialog is open (100 ms); CPU settles to ~1–2 % after closing. Before the patch the same drop left the UI thread at 99 % with the dialog open and X input not processed. Not tested on Windows; the failure and fix are in Wine's X11 driver, and Windows does not run `IDropTarget::Drop` under X11's `current_event` guard.
 
 ## Replaced in Wine 12.0-rc1
 
