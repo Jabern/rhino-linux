@@ -21,66 +21,94 @@ XdndFinished.
 
 Adapted from the vstenv patch winex11-xdnd-deferred-drop-11.17.patch
 (Cubase 14's import options dialog) to Wine 12.0-rc1 and this tree.
+
+Changed for rhino-linux after review: the message carries the source that waits
+for XdndFinished, as another drop can come while the dialog is open, and another
+drag is refused while a drop is still queued.
 ---
+diff --git a/dlls/winex11.drv/event.c b/dlls/winex11.drv/event.c
 --- a/dlls/winex11.drv/event.c
 +++ b/dlls/winex11.drv/event.c
-@@ -1648,6 +1648,10 @@
+@@ -1542,6 +1542,21 @@ static void handle_dnd_protocol( HWND hwnd, XClientMessageEvent *event )
  }
  
  
-+/* The drop effect answered to the last XdndPosition: what the target accepted,
-+ * which XdndDrop reports back to the source in XdndFinished. */
++/* The drop effect answered to the last XdndPosition: what the target accepted. */
 +static UINT xdnd_last_effect;
 +
- static void handle_xdnd_position_event( HWND hwnd, XClientMessageEvent *event )
- {
-     XClientMessageEvent e;
-@@ -1657,6 +1661,7 @@
++/* The window whose drop is posted but hasn't run yet, see handle_xdnd_drop_event().
++ * The dragged data belongs to that drop until then, so another drag gets refused. */
++static HWND xdnd_pending_drop;
++
++static BOOL is_xdnd_drop_pending(void)
++{
++    /* the message is gone with its window */
++    if (xdnd_pending_drop && !NtUserIsWindow( xdnd_pending_drop )) xdnd_pending_drop = 0;
++    return !!xdnd_pending_drop;
++}
++
++
+ /**************************************************************************
+  *           handle_xdnd_enter_event
+  *
+@@ -1602,10 +1617,14 @@ static void handle_xdnd_enter_event( HWND hWnd, XClientMessageEvent *event )
+         }
+     }
+ 
+-    data = import_xdnd_selection( event->display, event->window, x11drv_atom(XdndSelection),
+-                                  xdndtypes, count, &size );
+-    if (data) drag_drop_enter( size, data );
+-    free( data );
++    xdnd_last_effect = DROPEFFECT_NONE;
++    if (!is_xdnd_drop_pending())
++    {
++        data = import_xdnd_selection( event->display, event->window, x11drv_atom(XdndSelection),
++                                      xdndtypes, count, &size );
++        if (data) drag_drop_enter( size, data );
++        free( data );
++    }
+ 
+     if (event->data.l[1] & 1)
+         XFree(xdndtypes);
+@@ -1656,7 +1675,9 @@ static void handle_xdnd_position_event( HWND hwnd, XClientMessageEvent *event )
+ 
      point = root_to_virtual_screen( event->data.l[2] >> 16, event->data.l[2] & 0xFFFF );
      effect = xdnd_action_to_drop_effect( event->data.l[4] );
-     effect = drag_drop_drag( hwnd, point, effect );
+-    effect = drag_drop_drag( hwnd, point, effect );
++    if (is_xdnd_drop_pending()) effect = DROPEFFECT_NONE;
++    else effect = drag_drop_drag( hwnd, point, effect );
 +    xdnd_last_effect = effect;
  
      TRACE( "actionRequested(%ld) chosen(0x%x) at x(%d),y(%d)\n",
             event->data.l[4], effect, point.x, point.y );
-@@ -1679,24 +1684,63 @@
+@@ -1679,30 +1700,80 @@ static void handle_xdnd_position_event( HWND hwnd, XClientMessageEvent *event )
  }
  
  
 -static void handle_xdnd_drop_event( HWND hwnd, XClientMessageEvent *event )
-+/* A drop that is waiting for the message loop, see handle_xdnd_drop_event(). */
-+static struct
++static void send_xdnd_finished( Display *display, Window source, Window target, UINT effect )
  {
--    XClientMessageEvent e;
+     XClientMessageEvent e;
 -    UINT effect;
-+    Display *display;
-+    Window source;      /* the window that started the drag, which gets XdndFinished */
-+    Window target;      /* our X window the drop was sent to */
-+    BOOL finished;      /* XdndFinished already sent */
-+} xdnd_pending_drop;
  
 -    effect = drag_drop_drop( hwnd );
-+static void send_xdnd_finished( UINT effect )
-+{
-+    XClientMessageEvent e;
- 
+-
 -    /* Tell the target we are finished. */
      memset( &e, 0, sizeof(e) );
      e.type = ClientMessage;
 -    e.display = event->display;
 -    e.window = event->data.l[0];
-+    e.display = xdnd_pending_drop.display;
-+    e.window = xdnd_pending_drop.source;
++    e.display = display;
++    e.window = source;
      e.message_type = x11drv_atom(XdndFinished);
      e.format = 32;
 -    e.data.l[0] = event->window;
-+    e.data.l[0] = xdnd_pending_drop.target;
++    e.data.l[0] = target;
      e.data.l[1] = !!effect;
      e.data.l[2] = drop_effect_to_xdnd_action( effect );
 -    XSendEvent( event->display, event->data.l[0], False, NoEventMask, (XEvent *)&e );
-+    XSendEvent( e.display, e.window, False, NoEventMask, (XEvent *)&e );
-+    XFlush( e.display );
-+    xdnd_pending_drop.finished = TRUE;
++    XSendEvent( display, source, False, NoEventMask, (XEvent *)&e );
++    XFlush( display );
 +}
 +
 +/* IDropTarget::Drop may not return for a long time: a program can ask a
@@ -97,40 +125,70 @@ Adapted from the vstenv patch winex11-xdnd-deferred-drop-11.17.patch
 + * deletes what it moved as soon as it sees the answer. */
 +static void handle_xdnd_drop_event( HWND hwnd, XClientMessageEvent *event )
 +{
++    Window source = event->data.l[0], target = event->window;
 +    UINT effect = xdnd_last_effect;
 +
 +    TRACE( "XdndDrop: accepted effect %#x, queueing the drop\n", effect );
-+    xdnd_pending_drop.display = event->display;
-+    xdnd_pending_drop.source = event->data.l[0];
-+    xdnd_pending_drop.target = event->window;
-+    xdnd_pending_drop.finished = FALSE;
-+    if (effect && !(effect & DROPEFFECT_MOVE)) send_xdnd_finished( effect );
-+    NtUserPostMessage( hwnd, WM_X11DRV_XDND_DROP, 0, 0 );
++
++    if (is_xdnd_drop_pending())
++    {
++        WARN( "another drop is still waiting, refusing this one\n" );
++        send_xdnd_finished( event->display, source, target, DROPEFFECT_NONE );
++        return;
++    }
++
++    if (effect && !(effect & DROPEFFECT_MOVE))
++    {
++        send_xdnd_finished( event->display, source, target, effect );
++        source = 0;  /* has its answer */
++    }
++
++    xdnd_pending_drop = hwnd;
++    if (!NtUserPostMessage( hwnd, WM_X11DRV_XDND_DROP, source, target ))
++    {
++        xdnd_pending_drop = 0;
++        drag_drop_leave();
++        if (source) send_xdnd_finished( event->display, source, target, DROPEFFECT_NONE );
++    }
 +}
 +
-+void x11drv_xdnd_deferred_drop( HWND hwnd )
++/* Runs a queued drop. The message carries the source that still waits for
++ * XdndFinished (or 0), as another drop can start and end while Drop runs. */
++void x11drv_xdnd_deferred_drop( HWND hwnd, Window source, Window target )
 +{
-+    UINT effect = drag_drop_drop( hwnd );
++    UINT effect;
 +
-+    if (!xdnd_pending_drop.finished) send_xdnd_finished( effect );
++    xdnd_pending_drop = 0;
++    effect = drag_drop_drop( hwnd );
++    if (source) send_xdnd_finished( thread_display(), source, target, effect );
  }
  
  
+ static void handle_xdnd_leave_event( HWND hwnd, XClientMessageEvent *event )
+ {
+-    drag_drop_leave();
++    /* not the data of a drop that is still waiting */
++    if (!is_xdnd_drop_pending()) drag_drop_leave();
+ }
+ 
+ 
+diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
 --- a/dlls/winex11.drv/window.c
 +++ b/dlls/winex11.drv/window.c
-@@ -4037,6 +4037,9 @@
+@@ -4037,6 +4037,9 @@ LRESULT X11DRV_WindowMessage( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
      case WM_X11DRV_ADD_TAB:
          taskbar_add_tab( hwnd );
          return 0;
 +    case WM_X11DRV_XDND_DROP:
-+        x11drv_xdnd_deferred_drop( hwnd );
++        x11drv_xdnd_deferred_drop( hwnd, wp, lp );
 +        return 0;
      default:
          FIXME( "got window msg %x hwnd %p wp %lx lp %lx\n", msg, hwnd, (long)wp, lp );
          return 0;
+diff --git a/dlls/winex11.drv/x11drv.h b/dlls/winex11.drv/x11drv.h
 --- a/dlls/winex11.drv/x11drv.h
 +++ b/dlls/winex11.drv/x11drv.h
-@@ -645,7 +645,8 @@
+@@ -645,7 +645,8 @@ enum x11drv_window_messages
      WM_X11DRV_UPDATE_CLIPBOARD = WM_WINE_FIRST_DRIVER_MSG,
      WM_X11DRV_SET_WIN_REGION,
      WM_X11DRV_DELETE_TAB,
@@ -140,11 +198,11 @@ Adapted from the vstenv patch winex11-xdnd-deferred-drop-11.17.patch
  };
  
  /* _NET_WM_STATE properties that we keep track of */
-@@ -792,6 +793,7 @@
+@@ -792,6 +793,7 @@ extern void move_resize_window( HWND hwnd, int dir, POINT pos );
  extern void x11drv_init_keyboard( Display *display );
  extern void x11drv_init_mouse( Display *display );
  extern BOOL X11DRV_ProcessEvents( DWORD mask );
-+extern void x11drv_xdnd_deferred_drop( HWND hwnd );
++extern void x11drv_xdnd_deferred_drop( HWND hwnd, Window source, Window target );
  
  typedef int (*x11drv_error_callback)( Display *display, XErrorEvent *event, void *arg );
  

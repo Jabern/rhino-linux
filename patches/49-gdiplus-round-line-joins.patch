@@ -1,7 +1,10 @@
+From: miscasquel
+Subject: [PATCH] gdiplus: Draw round line joins.
+---
 diff --git a/dlls/gdiplus/graphicspath.c b/dlls/gdiplus/graphicspath.c
 --- a/dlls/gdiplus/graphicspath.c
 +++ b/dlls/gdiplus/graphicspath.c
-@@ -2033,11 +2033,66 @@
+@@ -2033,11 +2033,66 @@ static void add_bevel_point(const GpPointF *endpoint, const GpPointF *nextpoint,
          endpoint->Y + bevel_dy, PathPointTypeLine);
  }
  
@@ -68,7 +71,7 @@ diff --git a/dlls/gdiplus/graphicspath.c b/dlls/gdiplus/graphicspath.c
      case LineJoinMiter:
      case LineJoinMiterClipped:
          if ((p2->X - p1->X) * (p3->Y - p1->Y) > (p2->Y - p1->Y) * (p3->X - p1->X))
-@@ -2772,9 +2827,6 @@
+@@ -2772,9 +2827,6 @@ GpStatus WINGDIPAPI GdipWidenPath(GpPath *path, GpPen *pen, GpMatrix *matrix,
          if (pen->dashcap != DashCapFlat)
              FIXME("unimplemented dash cap %d\n", pen->dashcap);
  
@@ -81,7 +84,7 @@ diff --git a/dlls/gdiplus/graphicspath.c b/dlls/gdiplus/graphicspath.c
 diff --git a/dlls/gdiplus/tests/graphicspath.c b/dlls/gdiplus/tests/graphicspath.c
 --- a/dlls/gdiplus/tests/graphicspath.c
 +++ b/dlls/gdiplus/tests/graphicspath.c
-@@ -1783,6 +1783,86 @@
+@@ -1783,6 +1783,86 @@ static void test_closepathfigures(void)
      GdipDeletePath(path);
  }
  
@@ -168,7 +171,7 @@ diff --git a/dlls/gdiplus/tests/graphicspath.c b/dlls/gdiplus/tests/graphicspath
  static void test_widen(void)
  {
      GpStatus status;
-@@ -2671,6 +2751,7 @@
+@@ -2671,6 +2751,7 @@ START_TEST(graphicspath)
      test_flatten_degenerate();
      test_warp_path();
      test_widen();

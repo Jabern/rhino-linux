@@ -282,10 +282,6 @@ Stock Wine crashes, shows blank panels or misplaces windows with Rhino. This
 project keeps 50 patches for Wine 12.0-rc1 (in [`patches/`](patches)), one per
 feature they fix:
 
-- **Grasshopper canvas**: curved wires, the left edge of components and panels,
-  rounded corners, round and triangular dash caps and compound (list and tree)
-  wires are drawn as on Windows with Wine's built-in GDI+, with no native
-  `gdiplus.dll` needed.
 - **Stability and speed**: `std::system_error`, a Vulkan
   acquire that can't freeze Rhino, faster start (Rhino 8 ready in about 6 s
   instead of 12.6 s), Rhino 7's Technical display mode (its first frame in 54 s
@@ -293,6 +289,9 @@ feature they fix:
   drawn on the GPU when it has more than 4 GiB, and two loader-lock deadlocks
   that Revit on Linux hit (a model open hung in 2 of 3 tries without the fix)
   no longer happen.
+- **Grasshopper**: component outlines, rounded corners and the double and dashed
+  lines of list and tree wires are drawn, and dropping a file with missing
+  plugins no longer freezes Rhino.
 - **Cloud Zoo, licensing and the Script Editor**: WebView2 with GPU
   DirectComposition, ECDSA sign-in keys, WMI across apartments, HTML dialogs,
   Cloud Zoo licenses for plug-ins such as VisualARQ.

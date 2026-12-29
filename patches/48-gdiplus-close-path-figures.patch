@@ -1,7 +1,10 @@
+From: miscasquel
+Subject: [PATCH] gdiplus: Close the last figure in GdipClosePathFigures.
+---
 diff --git a/dlls/gdiplus/graphicspath.c b/dlls/gdiplus/graphicspath.c
 --- a/dlls/gdiplus/graphicspath.c
 +++ b/dlls/gdiplus/graphicspath.c
-@@ -1368,6 +1368,9 @@
+@@ -1368,6 +1368,9 @@ GpStatus WINGDIPAPI GdipClosePathFigures(GpPath* path)
              path->pathdata.Types[i-1] |= PathPointTypeCloseSubpath;
      }
  
@@ -14,7 +17,7 @@ diff --git a/dlls/gdiplus/graphicspath.c b/dlls/gdiplus/graphicspath.c
 diff --git a/dlls/gdiplus/tests/graphicspath.c b/dlls/gdiplus/tests/graphicspath.c
 --- a/dlls/gdiplus/tests/graphicspath.c
 +++ b/dlls/gdiplus/tests/graphicspath.c
-@@ -1740,6 +1740,49 @@
+@@ -1740,6 +1740,49 @@ static path_test_t widenline_rect_path[] = {
      {10.0, 5.0,  PathPointTypeLine|PathPointTypeCloseSubpath,  0, 0} /*11*/
      };
  
@@ -64,7 +67,7 @@ diff --git a/dlls/gdiplus/tests/graphicspath.c b/dlls/gdiplus/tests/graphicspath
  static void test_widen(void)
  {
      GpStatus status;
-@@ -2607,6 +2650,7 @@
+@@ -2607,6 +2650,7 @@ START_TEST(graphicspath)
      test_constructor_destructor();
      test_getpathdata();
      test_createpath2();

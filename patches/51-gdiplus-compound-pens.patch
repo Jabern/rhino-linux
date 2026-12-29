@@ -1,7 +1,13 @@
+From: miscasquel
+Subject: [PATCH] gdiplus: Draw compound pens.
+
+Changed for rhino-linux after review: at a hairpin the inside corner no longer
+shoots far out of the line, and triangular caps turn the same way as the rest.
+---
 diff --git a/dlls/gdiplus/graphicspath.c b/dlls/gdiplus/graphicspath.c
 --- a/dlls/gdiplus/graphicspath.c
 +++ b/dlls/gdiplus/graphicspath.c
-@@ -2856,6 +2856,450 @@
+@@ -2856,6 +2856,453 @@ done:
      free(pts);
  }
  
@@ -96,8 +102,11 @@ diff --git a/dlls/gdiplus/graphicspath.c b/dlls/gdiplus/graphicspath.c
 +        *last_point = add_path_list_node(*last_point, a.X, a.Y, PathPointTypeLine);
 +        *last_point = add_path_list_node(*last_point, b.X, b.Y, PathPointTypeLine);
 +    }
-+    else if (offset_line_intersection(&a, &t0, &b, &t1, &miter))
++    else if (offset_line_intersection(&a, &t0, &b, &t1, &miter) &&
++        (p2->X - miter.X) * t0.X + (p2->Y - miter.Y) * t0.Y <= hypotf(p2->X - p1->X, p2->Y - p1->Y) &&
++        (miter.X - p2->X) * t1.X + (miter.Y - p2->Y) * t1.Y <= hypotf(p3->X - p2->X, p3->Y - p2->Y))
 +    {
++        /* Only where both edges reach that point: it is far outside the line at a hairpin. */
 +        *last_point = add_path_list_node(*last_point, miter.X, miter.Y, PathPointTypeLine);
 +    }
 +    else
@@ -127,9 +136,9 @@ diff --git a/dlls/gdiplus/graphicspath.c b/dlls/gdiplus/graphicspath.c
 +    {
 +        GpPointF p[3];
 +
-+        p[0].X = center->X + radius * nx; p[0].Y = center->Y + radius * ny;
++        p[0].X = center->X - radius * nx; p[0].Y = center->Y - radius * ny;
 +        p[1].X = center->X + radius * dir_x; p[1].Y = center->Y + radius * dir_y;
-+        p[2].X = center->X - radius * nx; p[2].Y = center->Y - radius * ny;
++        p[2].X = center->X + radius * nx; p[2].Y = center->Y + radius * ny;
 +        *last_point = add_path_list_node(*last_point, p[0].X, p[0].Y, PathPointTypeLine);
 +        *last_point = add_path_list_node(*last_point, p[1].X, p[1].Y, PathPointTypeLine);
 +        *last_point = add_path_list_node(*last_point, p[2].X, p[2].Y, PathPointTypeLine);
@@ -321,7 +330,7 @@ diff --git a/dlls/gdiplus/graphicspath.c b/dlls/gdiplus/graphicspath.c
 +    INT dash_count, n, i;
 +    REAL scaling = max(pen->width, 1.0f), radius = pen_width / 2.0f;
 +    REAL *eff, *cum, total, period = 0.0f, cycle;
-+    GpPointF *pts, *tmp, point, tangent;
++    GpPointF *pts, *tmp, point, tangent = { 1.0f, 0.0f };
 +    BOOL capped = pen->dashcap != DashCapFlat;
 +    GpLineCap dash_cap = dash_cap_to_line_cap(pen->dashcap);
 +
@@ -452,7 +461,7 @@ diff --git a/dlls/gdiplus/graphicspath.c b/dlls/gdiplus/graphicspath.c
  static void widen_dashed_figure(GpPath *path, int start, int end, int closed,
      GpPen *pen, REAL pen_width, path_list_node_t **last_point)
  {
-@@ -3157,9 +3601,6 @@
+@@ -3157,9 +3604,6 @@ GpStatus WINGDIPAPI GdipWidenPath(GpPath *path, GpPen *pen, GpMatrix *matrix,
          if (pen->align != PenAlignmentCenter)
              FIXME("unimplemented pen alignment %d\n", pen->align);
  
@@ -462,7 +471,7 @@ diff --git a/dlls/gdiplus/graphicspath.c b/dlls/gdiplus/graphicspath.c
          for (i=0; i < flat_path->pathdata.Count; i++)
          {
              if ((types[i]&PathPointTypePathTypeMask) == PathPointTypeStart)
-@@ -3167,7 +3608,11 @@
+@@ -3167,7 +3611,11 @@ GpStatus WINGDIPAPI GdipWidenPath(GpPath *path, GpPen *pen, GpMatrix *matrix,
  
              if ((types[i]&PathPointTypeCloseSubpath) == PathPointTypeCloseSubpath)
              {
@@ -475,7 +484,7 @@ diff --git a/dlls/gdiplus/graphicspath.c b/dlls/gdiplus/graphicspath.c
                      widen_capped_dashed_figure(flat_path, subpath_start, i, 1, pen, pen_width, &last_point);
                  else if (is_dashed(pen))
                      widen_dashed_figure(flat_path, subpath_start, i, 1, pen, pen_width, &last_point);
-@@ -3177,7 +3622,11 @@
+@@ -3177,7 +3625,11 @@ GpStatus WINGDIPAPI GdipWidenPath(GpPath *path, GpPen *pen, GpMatrix *matrix,
              else if (i == flat_path->pathdata.Count-1 ||
                  (types[i+1]&PathPointTypePathTypeMask) == PathPointTypeStart)
              {
@@ -491,7 +500,7 @@ diff --git a/dlls/gdiplus/graphicspath.c b/dlls/gdiplus/graphicspath.c
 diff --git a/dlls/gdiplus/tests/graphicspath.c b/dlls/gdiplus/tests/graphicspath.c
 --- a/dlls/gdiplus/tests/graphicspath.c
 +++ b/dlls/gdiplus/tests/graphicspath.c
-@@ -1740,6 +1740,7 @@
+@@ -1740,6 +1740,7 @@ static path_test_t widenline_rect_path[] = {
      {10.0, 5.0,  PathPointTypeLine|PathPointTypeCloseSubpath,  0, 0} /*11*/
      };
  
@@ -499,7 +508,7 @@ diff --git a/dlls/gdiplus/tests/graphicspath.c b/dlls/gdiplus/tests/graphicspath
  static void test_closepathfigures(void)
  {
      GpStatus status;
-@@ -1863,6 +1864,17 @@
+@@ -1863,6 +1864,17 @@ static void test_widen_round_join(void)
      GdipDeletePath(path);
  }
  
@@ -517,7 +526,7 @@ diff --git a/dlls/gdiplus/tests/graphicspath.c b/dlls/gdiplus/tests/graphicspath
  static INT count_subpaths(GpPath *path)
  {
      BYTE *types;
-@@ -1878,6 +1890,71 @@
+@@ -1878,6 +1890,71 @@ static INT count_subpaths(GpPath *path)
      return subpaths;
  }
  
@@ -589,7 +598,7 @@ diff --git a/dlls/gdiplus/tests/graphicspath.c b/dlls/gdiplus/tests/graphicspath
  static void test_widen_dash_caps(void)
  {
      INT count;
-@@ -2821,6 +2898,7 @@
+@@ -2821,6 +2898,7 @@ START_TEST(graphicspath)
      test_warp_path();
      test_widen();
      test_widen_round_join();
