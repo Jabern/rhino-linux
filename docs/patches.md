@@ -1,6 +1,6 @@
 # Wine Patches Reference
 
-This repository keeps 50 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
+This repository keeps 51 patches against Wine 12.0-rc1 to run McNeel Rhinoceros 8 and Rhino 9 (and Rhino 7 and 5) on Linux, under X11 or Xwayland. Patches that fix the same feature are one patch; each section below says what was wrong, what the patch does, and how it was checked.
 
 Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they follow up, and removed eight patches that had no effect for Rhino or worked against Windows' behavior: see [Removed in 1.5.11](#removed-in-1511) and [Old numbers](#old-numbers).
 
@@ -60,6 +60,7 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 | 49 | [`49-gdiplus-round-line-joins`](../patches/49-gdiplus-round-line-joins.patch) | `gdiplus` | Round line joins are round, not bevelled |
 | 50 | [`50-gdiplus-dash-caps`](../patches/50-gdiplus-dash-caps.patch) | `gdiplus` | Round and triangular dash caps on dashed wires |
 | 51 | [`51-gdiplus-compound-pens`](../patches/51-gdiplus-compound-pens.patch) | `gdiplus` | Grasshopper list and tree wires keep their parallel bands |
+| 52 | [`52-server-child-takes-pending-parent-update`](../patches/52-server-child-takes-pending-parent-update.patch) | `server` | VisualARQ's side panels aren't black the first time they open |
 
 ---
 
@@ -396,6 +397,12 @@ Until 1.5.9 there were 54 patches. 1.5.11 merged follow-ups into the patch they 
 - **Problem**: `GdipWidenPath` logged `unimplemented pen compoundline ... Solid line will be drawn instead`. Grasshopper draws list and tree wires with `Pen.CompoundArray`, so the two parallel strands of a list wire and the bands of a tree wire collapsed into one thick solid wire.
 - **Fix**: each band is widened as its own region. On the outside of a corner a band's boundary follows the pen's join (miter, bevel or round); on the inside the offset edges meet in a miter, as GDI+ draws them, but only where both edges reach that point (at a hairpin it lies far outside the line; what GDI+ does there wasn't compared). Round and triangular line caps are added as full-width cap shapes after the bands, square caps extend the bands, and dashes use the same shortened/dot rules as patch 50 with full-width dash caps. Closed figures are widened as opposite-orientation boundary loops per band.
 - **Checked**: straight, open, cornered, closed and dashed compound paths match Microsoft's `gdiplus.dll` outlines, including the round-join V, a closed rectangle, asymmetric and three-band arrays and round/triangle dash caps; pixel renders of the `list` and `tree` canvas scenes differ by at most 44 and 48 out of 255 (mean 0.087 and 0.080). Wine's `graphicspath` tests pass with the new compound cases (1367 tests, 0 failures); before the patch the simple compound line drew 4 points instead of 8 and the dashed tree line 12 instead of 59. In Rhino 9.2.26342.13001 / Grasshopper 1.0.0009, with the built-in GDI+ on a copy of the default prefix, the test definition showed complete component outlines, double list wires and round-capped dashed tree wires. With the final patches 48 to 51, a test picture with all pens, corners and hairpins is the same in Rhino 7, 8 and 9.3, without spikes. Repainting a Grasshopper canvas with 72 objects takes 10 to 23 % longer than before (15.0 to 15.5 ms became 17.6 to 18.6 ms at 100 % zoom), as more outlines are drawn. Not checked: big definitions.
+
+### Patch 52: VisualARQ's Side Panels Aren't Black
+- **Subsystem**: `server/window.c`
+- **Problem**: the first time VisualARQ's Levels or Sections panel opened in Rhino's sidebar, its list was black and its toolbar showed what was there before, until another panel was opened and closed ([#24](https://github.com/Jabern/rhino-linux/issues/24)). The panel grows from an empty size: Wine invalidates the outer window while the windows inside are still empty, and VisualARQ then enlarges those with `SWP_NOREDRAW`. They got no update region, and the outer window paints nothing itself.
+- **Fix**: when a child is shown, grows or moves with `SWP_NOREDRAW`, and its parent doesn't have `WS_CLIPCHILDREN`, the child takes over the part of the parent's pending update region that it newly covers, as if it had been there when the parent was invalidated. With nothing pending in the parent, or a parent that clips its children, `SWP_NOREDRAW` works as before.
+- **Checked**: Rhino 8.38 with VisualARQ 3.13: both panels were black with a server without the patch, and are drawn at once with it. A small test program gives the expected update rectangles for growing, moving and showing a child, and none when nothing is pending. Wine's `user32` `win` and `msg` tests fail in the same places with and without the patch. Not checked: what Windows itself does in this case.
 
 ## Replaced in Wine 12.0-rc1
 

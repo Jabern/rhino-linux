@@ -1,0 +1,62 @@
+diff --git a/server/window.c b/server/window.c
+index 12769f9..218bd0f 100644
+--- a/server/window.c
++++ b/server/window.c
+@@ -2111,6 +2111,44 @@ static struct region *expose_window( struct window *win, const struct rectangle
+ }
+ 
+ 
++/* A window that is shown, grows or moves with SWP_NOREDRAW over an area that its parent still has
++ * to repaint takes over that part of the parent's update region. When the parent doesn't clip its
++ * children, redraw_window gave them their part when it invalidated the parent, but this window
++ * wasn't there yet, and nothing else would tell it to paint. old_vis_rgn is the visible region of
++ * the window before the change, relative to old_window_rect. */
++static void add_pending_parent_update( struct window *win, const struct rectangle *old_window_rect,
++                                       struct region *old_vis_rgn )
++{
++    struct window *parent = win->parent;
++    struct region *region, *old;
++
++    if (is_toplevel( win ) || !parent->update_region || has_clipchildren( parent )) return;
++    if (get_window_dpi( win ) != get_window_dpi( parent )) return;  /* the regions can't be compared without mapping them */
++
++    if (!(region = get_visible_region( win, DCX_WINDOW ))) return;
++    if (!(old = create_empty_region())) goto done;
++
++    /* what the window newly covers, relative to the parent's client area */
++    offset_region( region, win->window_rect.left, win->window_rect.top );
++    if (!copy_region( old, old_vis_rgn )) goto done;
++    offset_region( old, old_window_rect->left, old_window_rect->top );
++    if (!subtract_region( region, region, old )) goto done;
++
++    /* of which the parent was going to be repainted; update regions are relative to the window */
++    if (!copy_region( old, parent->update_region )) goto done;
++    offset_region( old, parent->window_rect.left - parent->client_rect.left,
++                   parent->window_rect.top - parent->client_rect.top );
++    if (!intersect_region( region, region, old ) || is_region_empty( region )) goto done;
++
++    offset_region( region, -win->client_rect.left, -win->client_rect.top );
++    redraw_window( win, region, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME, 0 );
++
++done:
++    if (old) free_region( old );
++    free_region( region );
++}
++
++
+ /* set the window and client rectangles, updating the update region if necessary */
+ static void set_window_pos( struct window *win, struct window *previous,
+                             unsigned int swp_flags, const struct rectangle *window_rect,
+@@ -2214,7 +2252,11 @@ static void set_window_pos( struct window *win, struct window *previous,
+     }
+     else crop_children_update_region( win, NULL );
+ 
+-    if (swp_flags & SWP_NOREDRAW) goto done;  /* do not repaint anything */
++    if (swp_flags & SWP_NOREDRAW)  /* only repaint what the parent was going to repaint there */
++    {
++        add_pending_parent_update( win, &old_window_rect, old_vis_rgn );
++        goto done;
++    }
+ 
+     /* expose the whole non-client area if it changed in any way */
+ 

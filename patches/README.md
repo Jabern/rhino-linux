@@ -58,6 +58,7 @@ This directory contains 50 topic patches for Wine 12.0-rc1 that make **McNeel Rh
 | **49** | `49-gdiplus-round-line-joins.patch` | `gdiplus` | Round line joins are rounded on the outside of corners instead of bevelled: Grasshopper capsule corners. |
 | **50** | `50-gdiplus-dash-caps.patch` | `gdiplus` | Round and triangular dash caps follow GDI+'s dash shortening and dot behaviour: dashed Grasshopper wires. |
 | **51** | `51-gdiplus-compound-pens.patch` | `gdiplus` | Compound pens are drawn as separate bands with joins, caps and dashes: Grasshopper list and tree wires. |
+| **52** | `52-server-child-takes-pending-parent-update.patch` | `server` | A child window enlarged with `SWP_NOREDRAW` over an area its parent still has to repaint gets repainted: VisualARQ's Levels and Sections panels aren't black the first time they open. |
 
 ---
 
